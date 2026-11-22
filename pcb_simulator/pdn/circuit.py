@@ -13,9 +13,10 @@ import numpy as np
 from scipy.sparse import csc_matrix
 from scipy.sparse.linalg import splu
 
-from ..model.board import Board
+from ..board import Board
+from ..board.defaults import DEFAULT_EPS_R
 from ..model.crop import CropSettings, crop_board
-from ..model.geom import as_polygon
+from ..board.geom import as_polygon
 
 MU0 = 1.25663706212e-6
 EPS0 = 8.854187817e-12
@@ -502,7 +503,7 @@ def _gap(board: Board, power: str, ground: str):
         if dielectric.z_mm is None:
             continue
         if abs(dielectric.z_mm - lo) < 1e-6 and abs(dielectric.z_mm + dielectric.thickness_mm - hi) < 1e-6:
-            return dielectric.thickness_mm, float(dielectric.eps_r or 4.5)
+            return dielectric.thickness_mm, float(dielectric.eps_r or DEFAULT_EPS_R)
     if hi > lo:
         return hi - lo, board.top_eps()
     return None

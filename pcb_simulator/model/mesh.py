@@ -17,7 +17,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from .board import Board
+from ..board import Board
+from ..board.defaults import DEFAULT_BOARD_THICKNESS_MM
 from .crop import CroppedBoard
 
 C0 = 299_792_458.0
@@ -292,7 +293,7 @@ def _z_lines(board: Board, settings: MeshSettings, dz_max: float) -> list[float]
     zs = sorted({layer.z_mm for layer in board.stackup if layer.kind == "copper" and layer.z_mm is not None})
     if len(zs) < 2:
         base = zs[0] if zs else 0.0
-        zs = [base, base + (board.thickness_mm or 1.6)]
+        zs = [base, base + (board.thickness_mm or DEFAULT_BOARD_THICKNESS_MM)]
     n_min = max(settings.z_cells_per_dielectric, 1)
     pts = [zs[0]]
     edge_dz: list[float] = []

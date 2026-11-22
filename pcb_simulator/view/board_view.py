@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (
     QGraphicsView,
 )
 
-from ..model.board import Board
-from ..model.geom import as_polygon
+from ..board import Board
+from ..board.geom import as_polygon
 from ..model.mesh import Mesh, PortBox
 from ..model.ports import SHEET_MM
 

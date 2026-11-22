@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 from shapely.geometry import Point, Polygon, box
 from shapely.strtree import STRtree
 
-from .board import Board, CopperPoly, Pad, Via
-from .geom import as_polygon, polygon_parts, shoelace
+from ..board import Board, CopperPoly, Pad, Via
+from ..board.geom import as_polygon, polygon_parts, shoelace
 
 
 @dataclass

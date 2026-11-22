@@ -43,9 +43,10 @@ from PySide6.QtWidgets import (
     QApplication,
 )
 
-from .model.board import assign_stackup_z, default_reference_net
+from .board import assign_stackup_z, default_reference_net
+from .board.defaults import DEFAULT_EPS_R, assumed_stackup_ui_note
 from .model.crop import CropSettings, auto_crop_nets, bounds_of_nets, crop_board, region_polygon, region_ring
-from .model.load import BOARD_FILTER, load_board
+from .importers import BOARD_FILTER, load_board
 from .model.mesh import Mesh, MeshSettings, build_mesh
 from .model.ports import port_at_click, vertical_port_on_pad
 from .pdn.circuit import PdnPart, PdnTerminal, _fail, build_grid, solve_pdn
@@ -59,6 +60,8 @@ from .project import (
     Project,
     apply_stackup,
     board_path_for,
+    board_reference,
+    import_board,
     load_project,
     project_fingerprint,
     save_project,
@@ -278,6 +281,7 @@ class MainWindow(QMainWindow):
         self.resize(1400, 860)
         self.board = None
         self.board_path: Path | None = None
+        self.project_path: Path | None = None
         self.project = Project()
         self.mesh: Mesh | None = None
         self._process: QProcess | None = None
@@ -301,8 +305,8 @@ class MainWindow(QMainWindow):
         self._checking_save = False
         self.save_state = QLabel("")
         self.save_state.setToolTip(
-            "Whether the .pcbsim.json beside the board matches this window. "
-            "Ctrl+S writes that file. The KiCad file is not modified."
+            "Whether this project matches its .pcbsim.json. "
+            "Ctrl+S writes that file. The original board file is not modified."
         )
         self.statusBar().addPermanentWidget(self.save_state)
         self._splitter: QSplitter | None = None
@@ -472,11 +476,15 @@ class MainWindow(QMainWindow):
                 self.addAction(item)
             return item
 
+        self._open_board_action = command("Open board…", self._open_board_dialog, QKeySequence.Open)
+        self._open_odb_action = command("Open ODB++ folder…", self._open_odb_folder_dialog)
         self._file_actions = [
-            command("Open board…", self._open_board_dialog, QKeySequence.Open),
-            command("Open ODB++ folder…", self._open_odb_folder_dialog),
+            command("New project…", self._new_project_dialog),
+            self._open_board_action,
+            self._open_odb_action,
             command("Open project…", self._open_project_dialog),
             command("Save project", self.save_project, QKeySequence.Save),
+            command("Save project as…", self.save_project_as),
             command("Export Touchstone…", self.export_touchstone),
             command("Export CSV…", self.export_csv),
             command("Export PDN CSV…", self.export_pdn_csv),
@@ -861,11 +869,17 @@ class MainWindow(QMainWindow):
         return prep is not None and prep.state() != QProcess.ProcessState.NotRunning
 
     def _open_board_dialog(self) -> None:
+        if self.board is not None:
+            self._update_board_dialog(folder=False)
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Open board", "", BOARD_FILTER)
         if path:
             self.open_board(path)
 
     def _open_odb_folder_dialog(self) -> None:
+        if self.board is not None:
+            self._update_board_dialog(folder=True)
+            return
         path = QFileDialog.getExistingDirectory(self, "Open ODB++ folder", "")
         if path:
             self.open_board(path)
@@ -874,6 +888,42 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Open project", "", "PCB simulator project (*.pcbsim.json)")
         if path:
             self.open_project(path)
+
+    def _new_project_dialog(self) -> None:
+        if self._prep_busy():
+            self.statusBar().showMessage("Wait for the mesh build to finish before opening another board.")
+            return
+        folder = QFileDialog.getExistingDirectory(self, "New project", "")
+        if not folder:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import board", "", BOARD_FILTER)
+        if path:
+            self.new_project_at(Path(folder), Path(path))
+
+    def _update_board_dialog(self, folder: bool) -> None:
+        """Pick a board again and replace the copy in this project. Cancel leaves the copy as it is."""
+        if self._prep_busy():
+            self.statusBar().showMessage("Wait for the mesh build to finish before opening another board.")
+            return
+        start = self.project.source or (str(self.board_path) if self.board_path else "")
+        directory = str(Path(start).parent) if start else ""
+        if folder:
+            path = QFileDialog.getExistingDirectory(self, "Update ODB++ folder", directory)
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, "Update board", directory, BOARD_FILTER)
+        if not path:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Update board",
+            "Replace the board in this project with the selected file? "
+            "Ports and settings stay. Results already solved stay on disk and were solved on the previous import.",
+            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Ok:
+            return
+        self._replace_imported_board(Path(path))
 
     def open_board(self, path: str | Path) -> None:
         if self._prep_busy():
@@ -899,14 +949,17 @@ class MainWindow(QMainWindow):
             project = load_project(project_path)
             apply_stackup(board.stackup, project.stackup)
             assign_stackup_z(board.stackup)
+            self.project_path = project_path
         else:
             project = Project(
                 board=path.name,
+                source=str(path.resolve()),
                 reference_net=default_reference_net(board.net_names()),
                 mode="crop",
                 eps_eff=default_eps_eff(board.top_eps()),
             )
             project.stackup = stackup_payload(board.stackup)
+            self.project_path = None
         clear_trace_cache()
         self._probe_spec = None
         self.view.clear_measurements()
@@ -947,16 +1000,17 @@ class MainWindow(QMainWindow):
             return
         self._save_quiet = True
         try:
-            self._load_opened_project(board_path, board, project)
+            self._load_opened_project(board_path, board, project, path)
         finally:
             self._save_quiet = False
         self._remember_saved_project()
         self._refresh_save_status()
 
-    def _load_opened_project(self, board_path: Path, board, project: Project) -> None:
+    def _load_opened_project(self, board_path: Path, board, project: Project, project_path: Path) -> None:
         apply_stackup(board.stackup, project.stackup)
         assign_stackup_z(board.stackup)
         clear_trace_cache()
+        self.project_path = project_path
         self._probe_spec = None
         self.view.clear_measurements()
         self.view.set_probe([])
@@ -980,9 +1034,10 @@ class MainWindow(QMainWindow):
 
     def _show_saved_results(self) -> None:
         """Show the last finished run, so a relaunch does not throw away the plot."""
-        if self.board_path is None:
+        home = self._sim_home()
+        if home is None:
             return
-        path = self.board_path.parent / ".sim" / "current" / "results.npz"
+        path = home / ".sim" / "current" / "results.npz"
         if not path.is_file():
             return
         try:
@@ -990,16 +1045,17 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError, KeyError):
             return
         self._job_dir = path.parent
-        eps = self.project.eps_eff or default_eps_eff(self.board.top_eps() if self.board else 4.5)
+        eps = self.project.eps_eff or default_eps_eff(self.board.top_eps() if self.board else DEFAULT_EPS_R)
         self.results.show_results(results, eps)
         self._announce_decay()
         self.statusBar().showMessage("Showing the last saved results.")
 
     def _show_saved_pdn(self) -> None:
         """Reload a finished PDN next to the S-parameter results. A launch with no board stays empty."""
-        if self.board_path is None:
+        home = self._sim_home()
+        if home is None:
             return
-        result = load_result(pdn_dir(self.board_path))
+        result = load_result(pdn_dir(home))
         if result is None:
             return
         self._pdn_result = result
@@ -1008,29 +1064,208 @@ class MainWindow(QMainWindow):
     def save_project(self) -> None:
         if self.board is None or self.board_path is None:
             return
+        if self.project_path is None or not self.project_path.is_file():
+            self.save_project_as()
+            return
+        self._write_project(self.project_path)
+
+    def save_project_as(self) -> None:
+        """Ask for a folder, copy the working board into it, and switch to that project."""
+        if self.board is None or self.board_path is None:
+            self.statusBar().showMessage("Open a board before saving a project.")
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Save project as", "")
+        if not folder:
+            return
+        self.save_into(Path(folder))
+
+    def save_into(self, folder: Path) -> None:
+        """Copy the working board into ``folder`` and write ``<folder>/<folder>.pcbsim.json``.
+
+        The previous project file is left as last saved. ``.sim`` is not copied.
+        """
+        if self.board is None or self.board_path is None:
+            return
+        folder = Path(folder)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            original = self.project.source or str(Path(self.board_path).resolve())
+            dest = import_board(folder, self.board_path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Save project", str(exc))
+            return
+        self.board_path = dest
+        self.project_path = folder / f"{folder.name}.pcbsim.json"
+        self.project.source = str(Path(original).resolve())
+        self._write_project(self.project_path)
+
+    def new_project_at(self, folder: Path, source: Path) -> None:
+        """Start a project in ``folder`` from a copy of ``source``. Ports and settings start over."""
+        if self._prep_busy():
+            self.statusBar().showMessage("Wait for the mesh build to finish before opening another board.")
+            return
+        folder = Path(folder)
+        source = Path(source)
+        project_path = folder / f"{folder.name}.pcbsim.json"
+        if project_path.is_file():
+            QMessageBox.warning(
+                self,
+                "New project",
+                f"{project_path.name} is already in that folder. Open that project.",
+            )
+            return
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            dest = import_board(folder, source)
+            board = load_board(dest)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "New project", str(exc))
+            return
+        project = Project(
+            board=board_reference(project_path, dest),
+            source=str(source.resolve()),
+            reference_net=default_reference_net(board.net_names()),
+            mode="crop",
+            eps_eff=default_eps_eff(board.top_eps()),
+        )
+        project.stackup = stackup_payload(board.stackup)
+        save_project(project_path, project)
+        self._save_quiet = True
+        try:
+            self._load_opened_project(dest, board, project, project_path)
+        finally:
+            self._save_quiet = False
+        self._remember_saved_project()
+        self._refresh_save_status()
+        self.statusBar().showMessage(f"Saved {project_path.name}")
+
+    def _replace_imported_board(self, source: Path) -> None:
+        """Reload geometry from ``source``. Ports and settings stay. A project folder replaces its copy."""
+        if self.board is None or self._prep_busy():
+            self.statusBar().showMessage("Wait for the mesh build to finish before opening another board.")
+            return
+        source = Path(source)
+        if not source.exists():
+            QMessageBox.warning(self, "Update board", f"Board file not found: {source}")
+            return
+        had_results = self._results_on_disk()
+        try:
+            if self._project_owns_copy():
+                dest = import_board(self.project_path.parent, source)
+                board = load_board(dest)
+                board_path = dest
+            else:
+                board = load_board(source)
+                board_path = source.resolve()
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Update board", str(exc))
+            return
+        apply_stackup(board.stackup, self.project.stackup)
+        assign_stackup_z(board.stackup)
+        self._save_quiet = True
+        try:
+            clear_trace_cache()
+            self.board = board
+            self.board_path = board_path
+            self.project.source = str(source.resolve())
+            self.mesh = None
+            self._fill_from_project()
+            self.view.set_board(board)
+            self.view.set_ports(self.project.ports)
+            self._refresh_region()
+            self._log_board_notes()
+        finally:
+            self._save_quiet = False
+        if had_results:
+            self._log_line(
+                "The board was replaced. Results already solved stay on disk and were solved on the previous import.",
+                "app",
+            )
+        self._refresh_save_status()
+        self.statusBar().showMessage(f"Updated the board from {source.name}")
+
+    def _write_project(self, path: Path) -> None:
         self._pull_widgets()
         self._stamp_board_identity()
-        path = project_file_for(self.board_path)
         save_project(path, self.project)
         self._saved_fingerprint = project_fingerprint(self.project)
         self._refresh_save_status()
         self.statusBar().showMessage(f"Saved {path.name}")
 
     def _stamp_board_identity(self) -> None:
-        """Save writes the board file name and the stackup table, even when those widgets did not move."""
+        """Save writes the board path and the stackup table, even when those widgets did not move."""
         if self.board is None or self.board_path is None:
             return
-        self.project.board = self.board_path.name
+        if self.project_path is not None:
+            self.project.board = board_reference(self.project_path, self.board_path)
+        else:
+            self.project.board = self.board_path.name
         self.project.stackup = stackup_payload(self.board.stackup)
 
     def _remember_saved_project(self) -> None:
         """Treat the window, after it has loaded, as the saved copy when a project file is already there."""
-        if self.board_path is None or not project_file_for(self.board_path).is_file():
+        if self.project_path is None or not self.project_path.is_file():
             self._saved_fingerprint = None
             return
         self._pull_widgets()
         self._stamp_board_identity()
         self._saved_fingerprint = project_fingerprint(self.project)
+
+    def _sim_home(self) -> Path | None:
+        """Folder whose ``.sim`` holds this project's results.
+
+        A saved project uses the folder that contains the project file. A board
+        opened with no project file still reads ``.sim`` beside that board.
+        """
+        if self.project_path is not None:
+            return self.project_path.parent
+        if self.board_path is not None:
+            return self.board_path.parent
+        return None
+
+    def _project_owns_copy(self) -> bool:
+        """A project folder keeps its own board copy. A json beside the board does not."""
+        return self.project_path is not None and not self._legacy_beside_board()
+
+    def _legacy_beside_board(self) -> bool:
+        if self.project_path is None or self.board_path is None:
+            return False
+        return self.project_path.resolve() == project_file_for(self.board_path).resolve()
+
+    def _project_label(self) -> str:
+        """Folder name for a project of its own, otherwise the board file name."""
+        if self.board_path is None:
+            return ""
+        if self.project_path is not None and not self._legacy_beside_board():
+            return self.project_path.parent.name
+        return self.board_path.name
+
+    def _results_on_disk(self) -> bool:
+        home = self._sim_home()
+        if home is None:
+            return False
+        return (home / ".sim" / "current" / "results.npz").is_file() or (home / ".sim" / "pdn" / "result.npz").is_file()
+
+    def _ensure_project_folder(self) -> bool:
+        """A run writes into the project folder. Ask for one when this board has no project file yet."""
+        if self.project_path is not None and self.project_path.is_file():
+            return True
+        self.statusBar().showMessage("Save the project before running. Results go in the project folder.")
+        self.save_project_as()
+        if self.project_path is None or not self.project_path.is_file():
+            self.statusBar().showMessage("Save the project before running. Results go in the project folder.")
+            return False
+        return True
+
+    def _sync_file_actions(self) -> None:
+        """Open board becomes Update board once a board is loaded. The File buttons follow the action text."""
+        loaded = self.board is not None
+        board = getattr(self, "_open_board_action", None)
+        odb = getattr(self, "_open_odb_action", None)
+        if board is not None:
+            board.setText("Update board…" if loaded else "Open board…")
+        if odb is not None:
+            odb.setText("Update ODB++ folder…" if loaded else "Open ODB++ folder…")
 
     def _refresh_save_status(self) -> None:
         if self._save_quiet or self._filling or self._checking_save:
@@ -1049,23 +1284,53 @@ class MainWindow(QMainWindow):
         self._show_save_status("unsaved" if saved is None or current != saved else "saved")
 
     def _show_save_status(self, state: str | None) -> None:
-        if state == "saved" and self.board_path is not None:
-            title = f"PCB Simulator — {self.board_path.name}"
+        name = self._project_label()
+        original = "The original board file is not modified."
+        if state == "saved" and name:
+            title = f"PCB Simulator — {name}"
+            shown = name
             short = "Saved"
-            note = "Saved. Ctrl+S writes the .pcbsim.json beside the board. The KiCad file is not modified."
-        elif state == "unsaved" and self.board_path is not None:
-            title = f"PCB Simulator — {self.board_path.name}*"
+            if self._legacy_beside_board():
+                note = (
+                    "Saved. Ctrl+S writes the .pcbsim.json beside the board. "
+                    "Save project as… starts a folder of its own. The KiCad file is not modified."
+                )
+            else:
+                note = f"Saved. Ctrl+S writes the project folder. {original}"
+        elif state == "unsaved" and name:
+            title = f"PCB Simulator — {name}*"
+            shown = f"{name}*"
             short = "Unsaved"
-            note = "Unsaved changes. Ctrl+S writes the .pcbsim.json beside the board. The KiCad file is not modified."
+            if self.project_path is None:
+                note = (
+                    "Unsaved changes. Ctrl+S asks for a project folder and copies the board into it. "
+                    f"{original}"
+                )
+            elif self._legacy_beside_board():
+                note = (
+                    "Unsaved changes. Ctrl+S writes the .pcbsim.json beside the board. "
+                    "Save project as… starts a folder of its own. The KiCad file is not modified."
+                )
+            else:
+                note = f"Unsaved changes. Ctrl+S writes the project folder. {original}"
         else:
             title = "PCB Simulator"
+            shown = ""
             short = ""
-            note = "Open a board or a project. Save writes the .pcbsim.json beside the board. The KiCad file is not modified."
+            note = f"Open a board or a project. Save writes a project folder. {original}"
         self.setWindowTitle(title)
         self.save_state.setText(short)
+        name_label = getattr(self, "file_project_name", None)
+        if name_label is not None:
+            name_label.setText(shown)
+            name_label.setVisible(bool(shown))
         label = getattr(self, "file_save_state", None)
         if label is not None:
             label.setText(note)
+        self._sync_file_actions()
+        shelf = getattr(self, "_shelf", None)
+        if shelf is not None:
+            shelf._place_panel()
 
     def _log_board_notes(self) -> None:
         """Put the board's own notes at the top of the solver log."""
@@ -1073,10 +1338,7 @@ class MainWindow(QMainWindow):
         if self.board is None:
             return
         if self.board.assumed_stackup:
-            notes = [
-                "This board has no stackup. Assuming 1.6 mm FR-4 (εr 4.5, tanδ 0.02) and 35 µm copper. "
-                "Edit the table if that is not the stack you want to simulate."
-            ]
+            notes = [assumed_stackup_ui_note(self.board.thickness_mm)]
         else:
             notes = list(self.board.warnings[:4])
         if not notes:
@@ -2137,6 +2399,8 @@ class MainWindow(QMainWindow):
         if not self.project.reference_net:
             self.statusBar().showMessage("Click the VRM ground to set the reference net.")
             return
+        if not self._ensure_project_folder():
+            return
         vrm, loads, parts = self._pdn_terminals()
         self.pdn_btn.setEnabled(False)
         self._log_line("Solving the PDN grid…", "app")
@@ -2221,8 +2485,8 @@ class MainWindow(QMainWindow):
         for note in result.warnings:
             self._log_line(note, "board")
         self._log_line(result.message, "app" if result.ok else "error")
-        if result.ok and self.board_path is not None:
-            folder = pdn_dir(self.board_path)
+        if result.ok and self.project_path is not None:
+            folder = pdn_dir(self.project_path.parent)
             save_result(folder, result)
             self._log_line(f"Wrote {folder}", "app")
         self.results.show_pdn(result, switch=True)
@@ -2242,8 +2506,10 @@ class MainWindow(QMainWindow):
         if self._process is not None or self._prep_busy():
             self._log_line("The field run waits. Another openEMS job is still going.", "app")
             return
+        if not self._ensure_project_folder():
+            return
         vrm, loads, parts = self._pdn_terminals()
-        job_dir = pdn_em_dir(self.board_path)
+        job_dir = pdn_em_dir(self.project_path.parent)
         self._log_line("Building the PDN field mesh…", "app")
         self._begin_prep(
             {
@@ -2273,7 +2539,9 @@ class MainWindow(QMainWindow):
         if self._process is not None or self._prep_busy():
             self.statusBar().showMessage("A simulation is already running.")
             return
-        job_dir = self.board_path.parent / ".sim" / "current"
+        if not self._ensure_project_folder():
+            return
+        job_dir = self.project_path.parent / ".sim" / "current"
         self._log_line("Building the mesh…", "app")
         self._begin_prep(
             {
@@ -2530,7 +2798,9 @@ class MainWindow(QMainWindow):
         if self._job_kind == "pdn":
             self._load_pdn_field(results, result_path.parent)
             return
-        eps = self.project.eps_eff or (default_eps_eff(self.board.top_eps()) if self.board else default_eps_eff(4.5))
+        eps = self.project.eps_eff or (
+            default_eps_eff(self.board.top_eps()) if self.board else default_eps_eff(DEFAULT_EPS_R)
+        )
         self.results.show_results(results, eps)
         self._announce_decay()
         self.statusBar().showMessage("Results loaded.")
@@ -2561,8 +2831,8 @@ class MainWindow(QMainWindow):
             note = "The field run hit the timestep cap before the energy limit. The impedance curve is unfinished."
             if note not in result.warnings:
                 result.warnings.append(note)
-        if self.board_path is not None:
-            save_result(pdn_dir(self.board_path), result)
+        if self.project_path is not None:
+            save_result(pdn_dir(self.project_path.parent), result)
         self.results.show_pdn(result, switch=True)
         if result.field_decayed:
             self.statusBar().showMessage("Field impedance loaded.")

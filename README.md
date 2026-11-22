@@ -8,6 +8,8 @@ python -m pcb_simulator
 
 Open the board from the app. The solver Python is a machine setting (empty uses the same interpreter). This app does not download openEMS. Restart the app after code changes. One openEMS run at a time: closing the window stops the solver. The PDN solve can run while that job is open, and it does not delete the S-parameter results.
 
+New project asks for a folder, then a board. The board is copied into that folder and the original file stays where it is. A later edit to the original does not change the project. Once a board is open, Open board becomes Update board: it asks for the file again, replaces the copy, and keeps the ports and settings. Save project as starts another folder from the same board, with its own results. A `.pcbsim.json` that already sits beside a board still opens, and that project's `.sim` stays next to the board. The window title and the File tab show the project name, with `*` after it while the project is unsaved.
+
 One shelf across the top holds File, Place, Components, View, Board, Run, and Settings. There is no menu bar above it. Place puts a port, VRM, load, or part on the board. The Components tab opens a window for each list: ports, differential pairs, the VRM, loads, and parts. Preview mesh, S parameters, and PDN are on Run. Ctrl+R still starts S parameters. The board fills the center, about three quarters of the width, and the results sit on the right. Growing or shrinking the window moves both panes. Drag the splitter handle when you want a different split; after that, the handle stays where you put it. The shelf is a tab bar and one short panel. Click the tab that is already open to hide the panel, and click a tab to show it again. It wraps, and it does not grow a horizontal scrollbar. The Board tab can scroll up and down. The solver log stays docked at the bottom.
 
 ## Assumptions
@@ -136,7 +138,7 @@ A part is electrical only. It does not add or remove copper. R, L, and C are wha
 
 The AC sweep is fifty log frequencies from 1 kHz to 1 GHz, on one power layer and one ground layer. Auto picks the power layer with the most copper and the nearest reference layer. Other layers stay in the DC drop only. Overlapping cells get C = ε0 εr × area / h. This grid leaves tanδ out. The openEMS field solve uses the same fit when that updater is present. Loop inductance sits once, on the power-layer branch, as μ0 × h for a square cell. Series R follows the skin depth of the same conductivity: R(f) = Rdc × max(1, thickness / δ), with δ = 1 / sqrt(π f μ σ). Roughness is omitted. |Z| at a load is the voltage around a 1 A loop. A VRM with R = 0 and L = 0 is a short in the AC sweep and an ideal voltage in the DC solve. The target line is the ripple divided by the step current.
 
-The board can show power-net voltage or current density, |I| / (thickness × pitch). Red is the lower voltage. Results land in `.sim\pdn` and reload when you open the board. A launch with no path stays empty. Above about 200,000 nodes the run warns and stops.
+The board can show power-net voltage or current density, |I| / (thickness × pitch). Red is the lower voltage. Results land in the project folder's `.sim\pdn` and reload when you open that project. A launch with no path stays empty. Above about 200,000 nodes the run warns and stops.
 
 ## Boards
 
@@ -168,7 +170,7 @@ PCB_SIM {"event": "done", "results": "...", "decayed": true}
 
 After the geometry is in, openEMS builds the FDTD operator by walking every cell. It prints `Multithreaded operator using N threads` and then nothing until that walk finishes. The app adds an elapsed-time line every 10 seconds until `openEMS_run_stats.txt` appears, which is when the timestep loop has started. The timestep, speed, and energy lines then show up in the same dock. The dock keeps the last 2000 lines, and unused-polygon warnings can push the engine lines out of view.
 
-The S-parameter job folder is `.sim\current` next to the board file (for an ODB++ folder, next to that folder). A new S-parameter run deletes that folder and writes it again. A PDN run writes `.sim\pdn` beside it and leaves `.sim\current` alone. While a run is open:
+The S-parameter job folder is `<project>\.sim\current`. The project folder holds the project file, a copy of the board under `board\`, and `.sim`. A new S-parameter run deletes `.sim\current` and writes it again. A PDN run writes `.sim\pdn` beside it and leaves `.sim\current` alone. A `.pcbsim.json` that still sits beside the board keeps `.sim` next to that board. While a run is open:
 
 | Path | What it tells you |
 | --- | --- |
@@ -176,7 +178,7 @@ The S-parameter job folder is `.sim\current` next to the board file (for an ODB+
 | `.sim\current\exc_0\` | First port. `exc_1` is the second port, and so on |
 | `.sim\current\exc_0\openEMS_run_stats.txt` | Live timestep log. A header and no data rows means the loop has not recorded a step yet |
 | `.sim\current\exc_0\openEMS_stats.txt` | Written when that port’s excitation stops. Iteration count below the step cap means the energy limit stopped it |
-| `.sim\current\results.npz` | The solved S, Z, TDR, and waveforms. The `.pcbsim.json` file does not contain them. Opening that board loads this file and, when it is present, `.sim\pdn`. A launch with no path starts empty |
+| `.sim\current\results.npz` | The solved S, Z, TDR, and waveforms. The `.pcbsim.json` file does not contain them. Opening that project loads this file and, when it is present, `.sim\pdn`. A launch with no path starts empty |
 | `.sim\pdn\result.npz` | DC drops, voltage and current-density cells, and the AC impedance. Written when a PDN run succeeds |
 | `.sim\pdn\meta.json` | Whether that PDN run succeeded, its message, and its warnings |
 

@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pytest
 
-from pcb_simulator.model.board import Board, CopperPoly, StackLayer, Via, assign_stackup_z
+from pcb_simulator.board import Board, CopperPoly, StackLayer, Via, assign_stackup_z
 from pcb_simulator.model.crop import CropSettings
 from pcb_simulator.pdn.io import load_result, save_result
 from pcb_simulator.project import PdnTerminalRecord, load_project, save_project, suggest_power_net

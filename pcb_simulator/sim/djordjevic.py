@@ -18,6 +18,8 @@ import math
 
 import numpy as np
 
+from ..board.defaults import DEFAULT_EPS_R
+
 # The Octave helper's ε0. DC conductivity is 0, so this value does not move the fit.
 EPS0 = 8.8541878128e-12
 F_MEAS_HZ = 10e9
@@ -32,7 +34,7 @@ def dielectric_fields(eps_r: float | None, loss_tangent: float | None) -> dict:
     ``eps_r`` is the stackup value, read at 10 GHz when tanδ is set. ``kappa``
     stays 0. Poles are present only when tanδ is above 0.
     """
-    eps = 4.5 if eps_r is None else float(eps_r)
+    eps = DEFAULT_EPS_R if eps_r is None else float(eps_r)
     if eps <= 0:
         raise ValueError("Relative permittivity must be positive.")
     tand = 0.0 if loss_tangent is None else float(loss_tangent)

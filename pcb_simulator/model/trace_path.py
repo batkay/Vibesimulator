@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import math
 
-from .board import Board
-from .geom import as_polygon
+from ..board import Board
+from ..board.geom import as_polygon
 
 _JOIN_MM = 0.25
 _SNAP_MM = 5.0

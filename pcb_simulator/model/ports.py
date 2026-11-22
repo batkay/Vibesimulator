@@ -17,8 +17,8 @@ import math
 
 from shapely.geometry import Point, box
 
-from .board import Board, Pad
-from .geom import as_polygon
+from ..board import Board, Pad
+from ..board.geom import as_polygon
 from .mesh import PortBox
 
 # One default copper cell. A sheet this wide fits on one USB-C pad.

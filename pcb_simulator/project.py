@@ -1,16 +1,20 @@
-"""Board-specific setup, stored next to the board as `.pcbsim.json`.
+"""Board setup stored as ``<folder>/<folder>.pcbsim.json``.
 
-The KiCad file is never modified. The solver Python path lives in QSettings,
-not here, because it is a machine setting.
+The folder holds a copy of the board under ``board/`` and the solve under
+``.sim``. ``source`` is the absolute path the board was imported from. An older
+file that sits beside the board still loads: ``board`` is a file name next to
+the json, and ``source`` is blank. The KiCad file is never modified. The solver
+Python path lives in QSettings, not here, because it is a machine setting.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .model.board import StackLayer
+from .board import StackLayer
 from .model.crop import CropSettings
 from .model.mesh import MeshSettings, PortBox
 
@@ -69,6 +73,7 @@ class PdnPartRecord:
 class Project:
     version: int = 1
     board: str = ""
+    source: str = ""
     mode: str = "crop"
     rect: tuple[float, float, float, float] | None = None
     margin_mm: float = 2.0
@@ -202,6 +207,7 @@ def project_document(project: Project) -> dict:
     return {
         "version": project.version,
         "board": project.board,
+        "source": project.source,
         "mode": project.mode,
         "rect": list(project.rect) if project.rect else None,
         "margin_mm": project.margin_mm,
@@ -253,6 +259,7 @@ def load_project(path: str | Path) -> Project:
     return Project(
         version=int(data.get("version", 1)),
         board=str(data.get("board", "")),
+        source=str(data.get("source") or ""),
         mode=str(data.get("mode", "crop")),
         rect=tuple(rect) if rect else None,
         margin_mm=float(data.get("margin_mm", 2.0)),
@@ -376,6 +383,48 @@ def _optional_number(value) -> float | None:
     if number == 0:
         return None
     return number
+
+
+def board_reference(project_file: Path, board: Path) -> str:
+    """Path written in the project file. Relative to the project folder when the board lives inside it."""
+    project_dir = Path(project_file).resolve().parent
+    board = Path(board).resolve()
+    try:
+        return board.relative_to(project_dir).as_posix()
+    except ValueError:
+        return str(board)
+
+
+def import_board(project_dir: Path, source: Path) -> Path:
+    """Copy a board file or an ODB++ folder into ``<project>/board``.
+
+    The copy keeps the source file name. That folder holds one board: a previous
+    copy with a different name is removed. A source that is already the copy is
+    left in place. The source file itself is not modified.
+    """
+    source = Path(source).resolve()
+    dest_root = Path(project_dir).resolve() / "board"
+    dest = dest_root / source.name
+    if dest.resolve() == source:
+        return dest
+    dest_root.mkdir(parents=True, exist_ok=True)
+    for child in list(dest_root.iterdir()):
+        resolved = child.resolve()
+        if resolved == dest.resolve() or resolved == source:
+            continue
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    if source.is_dir():
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(source, dest)
+    else:
+        if dest.is_dir():
+            shutil.rmtree(dest)
+        shutil.copy2(source, dest)
+    return dest
 
 
 def board_path_for(project_path: Path, project: Project) -> Path:

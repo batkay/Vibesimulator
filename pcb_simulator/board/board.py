@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .defaults import (
+    DEFAULT_EPS_R,
+    DEFAULT_GND_NETS,
+    DEFAULT_BOARD_THICKNESS_MM,
+    GND_NET_PREFIX,
+)
+
 
 @dataclass
 class StackLayer:
@@ -62,7 +69,7 @@ class Pad:
 @dataclass
 class Board:
     name: str = ""
-    thickness_mm: float = 1.6
+    thickness_mm: float = DEFAULT_BOARD_THICKNESS_MM
     layers: list[Layer] = field(default_factory=list)
     stackup: list[StackLayer] = field(default_factory=list)
     nets: dict[int, str] = field(default_factory=dict)
@@ -100,7 +107,7 @@ class Board:
         """εr of the dielectric just under the top copper, else 4.5."""
         coppers = [s for s in self.stackup if s.kind == "copper" and s.z_mm is not None]
         if not coppers:
-            return 4.5
+            return DEFAULT_EPS_R
         top = max(coppers, key=lambda s: s.z_mm or 0.0)
         below = [
             d for d in self.dielectrics()
@@ -111,7 +118,7 @@ class Board:
         for d in self.dielectrics():
             if d.eps_r:
                 return float(d.eps_r)
-        return 4.5
+        return DEFAULT_EPS_R
 
 
 def assign_stackup_z(stackup: list[StackLayer]) -> None:
@@ -134,10 +141,10 @@ def assign_stackup_z(stackup: list[StackLayer]) -> None:
 
 
 def default_reference_net(names: list[str]) -> str:
-    for candidate in ("GND", "GNDA", "VSS", "AGND", "DGND"):
+    for candidate in DEFAULT_GND_NETS:
         if candidate in names:
             return candidate
     for name in names:
-        if name.upper().startswith("GND"):
+        if name.upper().startswith(GND_NET_PREFIX):
             return name
     return names[0] if names else ""

@@ -1,6 +1,6 @@
 import pytest
 
-from pcb_simulator.model.board import Board, CopperPoly, Pad, StackLayer, Via, assign_stackup_z
+from pcb_simulator.board import Board, CopperPoly, Pad, StackLayer, Via, assign_stackup_z
 from pcb_simulator.model.crop import CropSettings, auto_crop_nets, bounds_of_nets, crop_board
 from pcb_simulator.model.mesh import MeshSettings, PortBox, build_mesh
 

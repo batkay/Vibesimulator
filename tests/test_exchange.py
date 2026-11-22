@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from shapely.geometry import Point
 
-from pcb_simulator.model.geom import as_polygon
-from pcb_simulator.model.load import load_board
-from pcb_simulator.model.odb import symbol_mm
+from pcb_simulator.board.geom import as_polygon
+from pcb_simulator.importers import load_board
+from pcb_simulator.importers.odb import symbol_mm
 
 
 def test_symbol_numbers_follow_the_file_unit():
@@ -395,7 +395,7 @@ def test_window_opens_an_odb_folder(tmp_path: Path):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
 
-    from pcb_simulator.app import MainWindow, project_file_for
+    from pcb_simulator.app import MainWindow
 
     QApplication.instance() or QApplication([])
     root = tmp_path / "job"
@@ -404,14 +404,16 @@ def test_window_opens_an_odb_folder(tmp_path: Path):
     window.open_board(root)
     assert window.board is not None
     assert window.board.pads
-    window.save_project()
-    project = project_file_for(root)
-    assert project == tmp_path / "job.pcbsim.json"
+    window.save_into(tmp_path / "proj")
+    project = window.project_path
+    assert project == tmp_path / "proj" / "proj.pcbsim.json"
     assert project.is_file()
+    copy = tmp_path / "proj" / "board" / "job"
+    assert copy.is_dir()
     again = MainWindow()
     again.open_project(project)
     assert again.board is not None
-    assert again.board_path == root.resolve()
+    assert again.board_path == copy.resolve()
     assert again.board.pads[0].net == "SIG"
     window.close()
     again.close()

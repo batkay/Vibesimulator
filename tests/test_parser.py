@@ -3,8 +3,8 @@ import math
 import pytest
 from shapely.geometry import Point
 
-from pcb_simulator.model.geom import as_polygon
-from pcb_simulator.model.kicad import parse_kicad_pcb
+from pcb_simulator.board.geom import as_polygon
+from pcb_simulator.importers.kicad import parse_kicad_pcb
 
 FIXTURE = r"""
 (kicad_pcb
@@ -183,7 +183,7 @@ def _span(points):
 
 
 def test_arc_quarter_circle_is_round():
-    from pcb_simulator.model.geom import arc_points_three
+    from pcb_simulator.board.geom import arc_points_three
 
     pts = arc_points_three((1, 0), (0.7071, 0.7071), (0, 1), segments=8)
     for x, y in pts:

@@ -2,7 +2,7 @@
 
 import pytest
 
-from pcb_simulator.model.board import Board, CopperPoly
+from pcb_simulator.board import Board, CopperPoly
 from pcb_simulator.model.trace_path import route_length, trace_point, trace_route
 
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from pcb_simulator.model.board import Board, CopperPoly, StackLayer, assign_stackup_z
+from pcb_simulator.board import Board, CopperPoly, StackLayer, assign_stackup_z
 from pcb_simulator.model.ports import port_at_click, port_between
 
 

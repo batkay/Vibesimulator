@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from .info_tip import info_button
+from ..board.defaults import DEFAULT_EPS_R
 from ..calc.differential import differential_s, mixed_mode_networks
 from ..calc.network import network, renormalize
 from ..calc.s_parameters import curve_label
@@ -165,7 +166,7 @@ class ResultsView(QWidget):
         self.eps = QDoubleSpinBox()
         self.eps.setRange(1.0, 30.0)
         self.eps.setDecimals(3)
-        self.eps.setValue(default_eps_eff(4.5))
+        self.eps.setValue(default_eps_eff(DEFAULT_EPS_R))
         self.eps.setToolTip(
             "Effective permittivity for the TDR distance axis and for the mark on the board. "
             "Both are a constant-velocity estimate. Hover a TDR sample to put that distance on the trace."

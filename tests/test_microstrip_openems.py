@@ -10,7 +10,7 @@ pytest.importorskip("CSXCAD")
 
 from examples.make_microstrip import width_for_z0, write
 from pcb_simulator.model.crop import CropSettings
-from pcb_simulator.model.kicad import load_kicad_pcb
+from pcb_simulator.importers.kicad import load_kicad_pcb
 from pcb_simulator.model.mesh import MeshSettings
 from pcb_simulator.model.ports import vertical_port_on_pad
 from pcb_simulator.sim.job import prepare, write_job

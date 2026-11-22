@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
-from pcb_simulator.app import FitLabel, MainWindow, project_file_for, solver_exit_message
+from pcb_simulator.app import FitLabel, MainWindow, solver_exit_message
 from pcb_simulator.view.board_view import _decimate
 from pcb_simulator.calc.tdr import tdr_impedance, tdr_view_window
 
@@ -56,26 +56,34 @@ def test_save_status_shows_before_ctrl_s(tmp_path, qapp):
     window.open_board(board)
     assert window.save_state.text() == "Unsaved"
     assert window.windowTitle().endswith("*")
+    assert window.file_project_name.text() == f"{board.name}*"
     assert window.file_save_state.text().startswith("Unsaved")
+    assert window._open_board_action.text() == "Update board…"
 
-    window.save_project()
+    window.save_into(tmp_path / "usb-5ghz")
     assert window.save_state.text() == "Saved"
-    assert not window.windowTitle().endswith("*")
+    assert window.windowTitle() == "PCB Simulator — usb-5ghz"
+    assert window.file_project_name.text() == "usb-5ghz"
     assert window.file_save_state.text().startswith("Saved")
+    assert board.read_bytes() == (tmp_path / "usb-5ghz" / "board" / board.name).read_bytes()
 
     window.f_max.setValue(8.0)
     assert window.save_state.text() == "Unsaved"
+    assert window.windowTitle() == "PCB Simulator — usb-5ghz*"
+    assert window.file_project_name.text() == "usb-5ghz*"
     window.f_max.setValue(5.0)
     assert window.save_state.text() == "Saved"
+    assert window.file_project_name.text() == "usb-5ghz"
 
     window.margin.setValue(4.0)
     assert window.save_state.text() == "Unsaved"
     window.close()
 
     again = MainWindow()
-    again.open_project(project_file_for(board))
+    again.open_project(tmp_path / "usb-5ghz" / "usb-5ghz.pcbsim.json")
     assert again.save_state.text() == "Saved"
-    assert not again.windowTitle().endswith("*")
+    assert again.windowTitle() == "PCB Simulator — usb-5ghz"
+    assert again.file_project_name.text() == "usb-5ghz"
     again.close()
 
 
@@ -196,9 +204,9 @@ def test_window_loads_coupon_and_takes_ports(qapp, tmp_path: Path):
     qapp.processEvents()
     assert not any(item.data(0) == "B.Cu" for item in window.view.scene().items())
 
-    window.save_project()
-    saved = project_file_for(window.board_path)
-    assert saved.is_file()
+    window.save_into(tmp_path / "coupon")
+    saved = window.project_path
+    assert saved is not None and saved.is_file()
     again = MainWindow()
     again.open_project(saved)
     assert [port.name for port in again.project.ports] == ["P1", "P2"]
@@ -355,7 +363,7 @@ def test_run_tab_speed_controls_follow_the_project(qapp):
 
 
 def test_auto_crop_button_boxes_the_port_net(qapp):
-    from pcb_simulator.model.board import Board, CopperPoly, StackLayer, assign_stackup_z
+    from pcb_simulator.board import Board, CopperPoly, StackLayer, assign_stackup_z
     from pcb_simulator.model.mesh import PortBox
 
     window = MainWindow()
@@ -1230,7 +1238,7 @@ def test_checked_curves_are_the_only_ones_drawn(qapp):
 def test_pdn_run_keeps_the_s_parameter_folder(qapp, tmp_path: Path):
     import time
 
-    from pcb_simulator.model.board import Board, CopperPoly, StackLayer, assign_stackup_z
+    from pcb_simulator.board import Board, CopperPoly, StackLayer, assign_stackup_z
     from pcb_simulator.project import PdnTerminalRecord
 
     window = MainWindow()
@@ -1250,6 +1258,8 @@ def test_pdn_run_keeps_the_s_parameter_folder(qapp, tmp_path: Path):
     board.outline = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]
     board_path = tmp_path / "tiny.kicad_pcb"
     board_path.write_text("tiny", encoding="utf-8")
+    window.project_path = tmp_path / "tiny.pcbsim.json"
+    window.project_path.write_text("{}", encoding="utf-8")
     kept = tmp_path / ".sim" / "current" / "results.npz"
     kept.parent.mkdir(parents=True)
     kept.write_bytes(b"keep-si")
@@ -1280,7 +1290,7 @@ def test_pdn_run_keeps_the_s_parameter_folder(qapp, tmp_path: Path):
 
 
 def test_vrm_and_load_take_a_power_click_then_a_ground_click(qapp):
-    from pcb_simulator.model.board import Board, Pad
+    from pcb_simulator.board import Board, Pad
 
     def pad(footprint, name, net, x, y):
         return Pad(
@@ -1342,7 +1352,7 @@ def test_measure_follows_a_trace_and_tdr_hover_marks_it(qapp):
     from matplotlib.lines import Line2D
 
     from pcb_simulator.calc.tdr import C0, distance_m
-    from pcb_simulator.model.board import Board, CopperPoly
+    from pcb_simulator.board import Board, CopperPoly
     from pcb_simulator.model.mesh import PortBox
 
     window = MainWindow()
@@ -1436,7 +1446,7 @@ def test_measure_follows_a_trace_and_tdr_hover_marks_it(qapp):
 
 
 def test_delete_key_removes_the_selected_port_or_measurement(qapp):
-    from pcb_simulator.model.board import Board, CopperPoly
+    from pcb_simulator.board import Board, CopperPoly
     from pcb_simulator.model.mesh import PortBox
 
     window = MainWindow()
@@ -1513,3 +1523,144 @@ def test_delete_key_removes_the_selected_port_or_measurement(qapp):
         assert window.project.ports == []
     finally:
         window.close()
+
+
+def test_new_project_copies_the_board_and_starts_saved(qapp, tmp_path: Path):
+    board = _copy_coupon(tmp_path)
+    window = MainWindow()
+    window.new_project_at(tmp_path / "fresh", board)
+    assert window.save_state.text() == "Saved"
+    assert window.windowTitle() == "PCB Simulator — fresh"
+    assert window.file_project_name.text() == "fresh"
+    assert window.project_path == tmp_path / "fresh" / "fresh.pcbsim.json"
+    assert window.board_path == (tmp_path / "fresh" / "board" / board.name).resolve()
+    assert board.read_bytes() == window.board_path.read_bytes()
+    window.close()
+
+
+def test_two_project_folders_keep_separate_copies(qapp, tmp_path: Path):
+    from pcb_simulator.project import load_project
+
+    board = _copy_coupon(tmp_path)
+    original = board.read_bytes()
+    window = MainWindow()
+    window.open_board(board)
+    window.save_into(tmp_path / "one")
+    window.f_max.setValue(8.0)
+    window.save_into(tmp_path / "two")
+    one = load_project(tmp_path / "one" / "one.pcbsim.json")
+    two = load_project(tmp_path / "two" / "two.pcbsim.json")
+    assert one.f_max_hz == pytest.approx(5e9)
+    assert two.f_max_hz == pytest.approx(8e9)
+    assert one.board == f"board/{board.name}"
+    assert two.board == f"board/{board.name}"
+    assert one.source == str(board.resolve())
+    assert two.source == str(board.resolve())
+    assert (tmp_path / "one" / "board" / board.name).read_bytes() == original
+    assert (tmp_path / "two" / "board" / board.name).read_bytes() == original
+    assert board.read_bytes() == original
+    assert not (tmp_path / "one" / ".sim").exists()
+    assert not (tmp_path / "two" / ".sim").exists()
+
+    job = tmp_path / "one" / ".sim" / "current"
+    job.mkdir(parents=True)
+    freq = np.linspace(1e8, 5e9, 8)
+    np.savez(
+        job / "results.npz",
+        freq=freq,
+        S=np.zeros((8, 1, 1), dtype=complex),
+        z0=np.array([50.0]),
+        port_names=np.array(["P1"]),
+        decayed=np.array([True]),
+    )
+    left = MainWindow()
+    left.open_project(tmp_path / "one" / "one.pcbsim.json")
+    right = MainWindow()
+    right.open_project(tmp_path / "two" / "two.pcbsim.json")
+    assert left.results._names == ["P1"]
+    assert right.results._raw is None
+    window.close()
+    left.close()
+    right.close()
+
+
+def test_update_board_replaces_the_copy_and_keeps_ports(qapp, tmp_path: Path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from pcb_simulator.model.mesh import PortBox
+
+    board = _copy_coupon(tmp_path)
+    window = MainWindow()
+    page = _shelf_page(window, "File")
+    assert window._open_board_action.text() == "Open board…"
+    assert window._open_odb_action.text() == "Open ODB++ folder…"
+    assert any(button.text() == "Open board…" for button in page.findChildren(QPushButton))
+    window.open_board(board)
+    qapp.processEvents()
+    assert window._open_board_action.text() == "Update board…"
+    assert window._open_odb_action.text() == "Update ODB++ folder…"
+    assert any(button.text() == "Update board…" for button in page.findChildren(QPushButton))
+    assert not any(button.text() == "Open board…" for button in page.findChildren(QPushButton))
+
+    window.save_into(tmp_path / "job")
+    window.project.ports.append(
+        PortBox("P9", 50.0, "z", (0.0, 0.0, 0.0), (0.0, 0.0, 0.2), net="SIG", reference_net="GND")
+    )
+    copy = tmp_path / "job" / "board" / board.name
+    before = copy.read_bytes()
+    board.write_text(
+        board.read_text(encoding="utf-8").replace("50 ohm microstrip", "50 ohm microstrip revised", 1),
+        encoding="utf-8",
+    )
+    assert b"revised" not in before
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args, **_kwargs: (str(board), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args, **_kwargs: QMessageBox.StandardButton.Cancel)
+    button = next(item for item in page.findChildren(QPushButton) if item.text() == "Update board…")
+    button.click()
+    qapp.processEvents()
+    assert copy.read_bytes() == before
+    assert [port.name for port in window.project.ports] == ["P9"]
+
+    job = tmp_path / "job" / ".sim" / "current"
+    job.mkdir(parents=True)
+    (job / "results.npz").write_bytes(b"kept")
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args, **_kwargs: QMessageBox.StandardButton.Ok)
+    button.click()
+    qapp.processEvents()
+    assert b"revised" in copy.read_bytes()
+    assert (job / "results.npz").read_bytes() == b"kept"
+    assert [port.name for port in window.project.ports] == ["P9"]
+    assert window.project.source == str(board.resolve())
+    assert "previous import" in window.log.toPlainText()
+    window.close()
+
+
+def test_opening_a_legacy_project_loads_results_beside_the_board(qapp, tmp_path: Path):
+    from pcb_simulator.app import project_file_for
+    from pcb_simulator.project import Project, save_project
+
+    board = _copy_coupon(tmp_path)
+    path = project_file_for(board)
+    save_project(path, Project(board=board.name))
+    job = board.parent / ".sim" / "current"
+    job.mkdir(parents=True)
+    freq = np.linspace(1e8, 5e9, 8)
+    np.savez(
+        job / "results.npz",
+        freq=freq,
+        S=np.zeros((8, 1, 1), dtype=complex),
+        z0=np.array([50.0]),
+        port_names=np.array(["P1"]),
+        decayed=np.array([True]),
+    )
+    window = MainWindow()
+    window.open_board(board)
+    qapp.processEvents()
+    assert window.project_path == path
+    assert window.board_path == board
+    assert window.results._names == ["P1"]
+    assert window.windowTitle() == f"PCB Simulator — {board.name}"
+    assert window.file_project_name.text() == board.name
+    assert window.file_save_state.text().startswith("Saved")
+    window.close()

@@ -11,9 +11,10 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from ..model.board import Board
+from ..board import Board
+from ..board.defaults import DEFAULT_COPPER_THICKNESS_MM
 from ..model.crop import CropSettings, crop_board, region_ring
-from ..model.geom import solid_triangles
+from ..board.geom import solid_triangles
 from ..model.mesh import Mesh, MeshSettings, PortBox, build_mesh
 from ..model.ports import port_between, port_inside_region
 from ..model.trace_path import route_length
@@ -332,7 +333,7 @@ def _thickness_m(board: Board, z_mm: float) -> float:
         if layer.kind != "copper" or layer.z_mm is None:
             continue
         if abs(layer.z_mm - z_mm) < 1e-6:
-            mm = layer.thickness_mm if layer.thickness_mm > 0 else 0.035
+            mm = layer.thickness_mm if layer.thickness_mm > 0 else DEFAULT_COPPER_THICKNESS_MM
             return mm * 1e-3
     return _OZ_M
 

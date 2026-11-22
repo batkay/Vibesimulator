@@ -1,4 +1,4 @@
-"""Read and write ``.sim/pdn``. This does not touch ``.sim/current``."""
+"""Read and write ``<project>/.sim/pdn``. This does not touch ``.sim/current``."""
 
 from __future__ import annotations
 
@@ -11,13 +11,14 @@ import numpy as np
 from .circuit import PdnResult
 
 
-def pdn_dir(board_path: Path) -> Path:
-    return Path(board_path).parent / ".sim" / "pdn"
+def pdn_dir(project_dir: Path) -> Path:
+    """DC and AC grid result. ``project_dir`` is the folder that holds the project file."""
+    return Path(project_dir) / ".sim" / "pdn"
 
 
-def pdn_em_dir(board_path: Path) -> Path:
+def pdn_em_dir(project_dir: Path) -> Path:
     """Field job. Separate from the DC result and from the S-parameter job."""
-    return Path(board_path).parent / ".sim" / "pdn-em"
+    return Path(project_dir) / ".sim" / "pdn-em"
 
 
 def save_result(directory: Path, result: PdnResult) -> None:

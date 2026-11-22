@@ -21,9 +21,16 @@ from shapely.affinity import translate as shp_translate
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
-from .board import Board, CopperPoly, Layer, Pad, StackLayer, Via
+from ..board import Board, CopperPoly, Layer, Pad, StackLayer, Via
+from ..board.defaults import (
+    DEFAULT_COPPER_THICKNESS_MM,
+    DEFAULT_DIELECTRIC_MATERIAL,
+    DEFAULT_EPS_R,
+    DEFAULT_LOSS_TANGENT,
+    missing_dielectric_eps_warning,
+)
 from .exchange import finish_stackup, flip_y, remember_net
-from .geom import (
+from ..board.geom import (
     arc_points_ends,
     as_polygon,
     buffer_centerline,
@@ -1059,7 +1066,9 @@ def _load_job(root: Path) -> Board:
         layer_dir = _find_child(layers_dir, name) if layers_dir is not None else None
         unit, attrs = _layer_attr(layer_dir, job_unit)
         thickness = _to_mm(_pick(attrs, _THICK_KEYS), unit)
-        stack.append((order, StackLayer(name=name, kind="copper", thickness_mm=thickness if thickness else 0.035)))
+        stack.append(
+            (order, StackLayer(name=name, kind="copper", thickness_mm=thickness if thickness else DEFAULT_COPPER_THICKNESS_MM))
+        )
         board.layers.append(Layer(id=len(board.layers), name=name, kind="signal"))
     for order, name, _polarity, _row in dielectrics:
         layer_dir = _find_child(layers_dir, name) if layers_dir is not None else None
@@ -1068,12 +1077,12 @@ def _load_job(root: Path) -> Board:
         eps = _pick(attrs, _EPS_KEYS)
         loss = _pick(attrs, _LOSS_KEYS)
         if thickness > 0 and eps is None:
-            eps = 4.5
+            eps = DEFAULT_EPS_R
             if loss is None:
-                loss = 0.02
-            board.warnings.append(f"{name} has thickness but no dielectric constant. Using εr 4.5 and tanδ 0.02.")
+                loss = DEFAULT_LOSS_TANGENT
+            board.warnings.append(missing_dielectric_eps_warning(name))
         elif thickness > 0 and loss is None:
-            loss = 0.02
+            loss = DEFAULT_LOSS_TANGENT
         stack.append(
             (
                 order,
@@ -1083,7 +1092,7 @@ def _load_job(root: Path) -> Board:
                     thickness_mm=thickness,
                     eps_r=eps,
                     loss_tangent=loss,
-                    material="FR4" if eps else None,
+                    material=DEFAULT_DIELECTRIC_MATERIAL if eps else None,
                 ),
             )
         )

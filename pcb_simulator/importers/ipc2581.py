@@ -14,9 +14,16 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from .board import Board, CopperPoly, Layer, Pad, StackLayer, Via
+from ..board import Board, CopperPoly, Layer, Pad, StackLayer, Via
+from ..board.defaults import (
+    DEFAULT_COPPER_THICKNESS_MM,
+    DEFAULT_DIELECTRIC_MATERIAL,
+    DEFAULT_EPS_R,
+    DEFAULT_LOSS_TANGENT,
+    missing_dielectric_eps_warning,
+)
 from .exchange import finish_stackup, flip_y, remember_net
-from .geom import arc_points_ends, as_polygon, buffer_centerline, circle_world, pad_polygon, transform_point
+from ..board.geom import arc_points_ends, as_polygon, buffer_centerline, circle_world, pad_polygon, transform_point
 
 _PRIMITIVES = {
     "Circle",
@@ -180,18 +187,18 @@ def _stackup(
         if kind == "copper":
             if ref not in conductors:
                 conductors.append(ref)
-            stack.append(StackLayer(name=ref, kind="copper", thickness_mm=thickness if thickness > 0 else 0.035))
+            stack.append(
+                StackLayer(name=ref, kind="copper", thickness_mm=thickness if thickness > 0 else DEFAULT_COPPER_THICKNESS_MM)
+            )
             continue
         if kind == "dielectric":
             if thickness > 0 and eps is None:
-                eps = 4.5
+                eps = DEFAULT_EPS_R
                 if loss is None:
-                    loss = 0.02
-                board.warnings.append(
-                    f"{ref} has thickness but no dielectric constant. Using εr 4.5 and tanδ 0.02."
-                )
+                    loss = DEFAULT_LOSS_TANGENT
+                board.warnings.append(missing_dielectric_eps_warning(ref))
             elif thickness > 0 and loss is None:
-                loss = 0.02
+                loss = DEFAULT_LOSS_TANGENT
             stack.append(
                 StackLayer(
                     name=ref,
@@ -199,7 +206,7 @@ def _stackup(
                     thickness_mm=thickness,
                     eps_r=eps,
                     loss_tangent=loss,
-                    material="FR4" if eps else None,
+                    material=DEFAULT_DIELECTRIC_MATERIAL if eps else None,
                 )
             )
             continue
@@ -408,7 +415,7 @@ def _stroke_points(el: ET.Element, scale: float) -> tuple[list[tuple[float, floa
 
 
 def _add_zone(el, net: str, board: Board, layer: str, state: dict) -> None:
-    from .geom import polygon_parts
+    from ..board.geom import polygon_parts
 
     index = state["index"]
     state["index"] += 1

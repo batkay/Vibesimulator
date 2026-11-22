@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from pcb_simulator.model.board import Board, CopperPoly, StackLayer, Via, assign_stackup_z
+from pcb_simulator.board import Board, CopperPoly, StackLayer, Via, assign_stackup_z
 from pcb_simulator.model.crop import CropSettings
 from pcb_simulator.pdn.circuit import PdnPart, PdnTerminal
 from pcb_simulator.pdn.em import reduce_impedance

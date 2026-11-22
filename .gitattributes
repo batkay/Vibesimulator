@@ -1,0 +1,13 @@
+# Line endings: CRLF in the working tree on all platforms for this repo.
+* text=auto eol=crlf
+
+# Known binaries — do not touch line endings.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.npz binary
+*.pyc binary

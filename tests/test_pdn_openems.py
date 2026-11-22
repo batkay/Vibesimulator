@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pcb_simulator.model.board import Board, CopperPoly, StackLayer, assign_stackup_z
+from pcb_simulator.board import Board, CopperPoly, StackLayer, assign_stackup_z
 from pcb_simulator.model.crop import CropSettings
 from pcb_simulator.model.mesh import MeshSettings
 from pcb_simulator.pdn.circuit import PdnTerminal, build_grid, solve_pdn

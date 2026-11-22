@@ -14,8 +14,13 @@ from shapely.affinity import translate as shp_translate
 from shapely.geometry import Point
 from shapely.ops import unary_union
 
-from .board import Board, CopperPoly, Layer, Pad, StackLayer, Via, assign_stackup_z
-from .geom import (
+from ..board import Board, CopperPoly, Layer, Pad, StackLayer, Via, assign_stackup_z
+from ..board.defaults import (
+    DEFAULT_BOARD_THICKNESS_MM,
+    assumed_stackup,
+    assumed_stackup_import_warning,
+)
+from ..board.geom import (
     arc_points_center,
     arc_points_three,
     as_polygon,
@@ -56,13 +61,10 @@ def parse_kicad_pcb(text: str, name: str = "") -> Board:
     board = Board(name=name)
     board.layers = _layers(tree)
     copper_names = [layer.name for layer in board.layers if _is_copper_layer(layer)]
-    board.thickness_mm = _general_thickness(tree) or 1.6
+    board.thickness_mm = _general_thickness(tree) or DEFAULT_BOARD_THICKNESS_MM
     board.stackup, board.assumed_stackup = _stackup(tree, copper_names, board.thickness_mm)
     if board.assumed_stackup:
-        board.warnings.append(
-            "No copper stackup in the file. Assuming 1.6 mm FR-4 (εr 4.5, tanδ 0.02) "
-            "and 35 µm copper. Edit the stackup before trusting a result."
-        )
+        board.warnings.append(assumed_stackup_import_warning(board.thickness_mm))
     assign_stackup_z(board.stackup)
     board.nets = _net_table(tree)
 
@@ -150,7 +152,7 @@ def _general_thickness(tree) -> float | None:
     thickness = _find(general, "thickness")
     if thickness is None or len(thickness) < 2:
         return None
-    return _num(thickness[1], 1.6)
+    return _num(thickness[1], DEFAULT_BOARD_THICKNESS_MM)
 
 
 def _stack_kind(name: str, type_name: str) -> str:
@@ -191,23 +193,7 @@ def _stackup(tree, copper_names: list[str], thickness: float) -> tuple[list[Stac
     if any(layer.kind == "copper" for layer in layers):
         return layers, False
     names = copper_names or ["F.Cu", "B.Cu"]
-    assumed: list[StackLayer] = []
-    n_gaps = max(len(names) - 1, 1)
-    diel = thickness / n_gaps
-    for index, name in enumerate(names):
-        assumed.append(StackLayer(name=name, kind="copper", thickness_mm=0.035))
-        if index != len(names) - 1:
-            assumed.append(
-                StackLayer(
-                    name=f"dielectric {index + 1}",
-                    kind="dielectric",
-                    thickness_mm=diel,
-                    material="FR4",
-                    eps_r=4.5,
-                    loss_tangent=0.02,
-                )
-            )
-    return assumed, True
+    return assumed_stackup(names, thickness), True
 
 
 def _net_table(tree) -> dict[int, str]:

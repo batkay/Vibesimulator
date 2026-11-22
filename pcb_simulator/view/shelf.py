@@ -1178,14 +1178,18 @@ def _file_page(window) -> QWidget:
         button = QPushButton(action.text())
         button.setMinimumWidth(0)
         button.clicked.connect(lambda _checked=False, item=action: item.trigger())
+        action.changed.connect(lambda item=action, btn=button: btn.setText(item.text()))
         flow.addWidget(button)
     page = QWidget()
     page.setMinimumWidth(0)
     layout = QVBoxLayout(page)
     layout.setContentsMargins(6, 6, 6, 6)
+    window.file_project_name = _fit("")
+    window.file_project_name.hide()
     window.file_save_state = _fit(
-        "Open a board or a project. Save writes the .pcbsim.json beside the board. The KiCad file is not modified."
+        "Open a board or a project. Save writes a project folder. The original board file is not modified."
     )
+    layout.addWidget(window.file_project_name)
     layout.addWidget(window.file_save_state)
     layout.addWidget(host)
     layout.addStretch(1)

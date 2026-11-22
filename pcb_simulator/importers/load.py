@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .board import Board
+from ..board import Board
 from .ipc2581 import load_ipc2581
 from .kicad import load_kicad_pcb
 from .odb import find_job_root, load_odb

@@ -3,7 +3,7 @@
 import pytest
 from shapely.geometry import Polygon
 
-from pcb_simulator.model.geom import solid_triangles
+from pcb_simulator.board.geom import solid_triangles
 
 
 def test_a_clearance_is_not_filled_with_pour_triangles():

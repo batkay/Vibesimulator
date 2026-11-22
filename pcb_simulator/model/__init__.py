@@ -1,1 +1,1 @@
-"""Board model, KiCad / ODB++ / IPC-2581 import, crop, and mesh. No GUI imports."""
+"""Crop, mesh, ports, and trace paths. Polygons live in pcb_simulator.board. No GUI imports."""
