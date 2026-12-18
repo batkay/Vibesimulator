@@ -836,7 +836,51 @@ class MainWindow(QMainWindow):
             "Then click the reference net. Escape clears this point. Escape again returns to pan."
         )
 
+    def _project_fingerprint_now(self):
+        if self.board is None or self.board_path is None:
+            return None
+        self._pull_widgets()
+        self._stamp_board_identity()
+        return project_fingerprint(self.project)
+
+    def _has_unsaved_changes(self, *, force: bool = False) -> bool:
+        if not force and (self._save_quiet or self._filling):
+            return False
+        current = self._project_fingerprint_now()
+        if current is None:
+            return False
+        saved = self._saved_fingerprint
+        return saved is None or current != saved
+
+    def _confirm_close_if_unsaved(self) -> bool:
+        """Ask to save when the project fingerprint differs from disk. True means close."""
+        if not self._has_unsaved_changes(force=True):
+            return True
+        name = self._project_label() or "this project"
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Save changes")
+        box.setText("Save changes before closing?")
+        box.setInformativeText(name)
+        save = box.addButton("&Save", QMessageBox.ButtonRole.AcceptRole)
+        discard = box.addButton("Don't &Save", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton("&Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(save)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked == cancel:
+            return False
+        if clicked == discard:
+            return True
+        if clicked == save:
+            self.save_project()
+            return not self._has_unsaved_changes(force=True)
+        return False
+
     def closeEvent(self, event) -> None:
+        if not self._confirm_close_if_unsaved():
+            event.ignore()
+            return
         results = getattr(self, "results", None)
         if results is not None:
             results._dock_chart()
@@ -1275,9 +1319,7 @@ class MainWindow(QMainWindow):
             return
         self._checking_save = True
         try:
-            self._pull_widgets()
-            self._stamp_board_identity()
-            current = project_fingerprint(self.project)
+            current = self._project_fingerprint_now()
         finally:
             self._checking_save = False
         saved = self._saved_fingerprint

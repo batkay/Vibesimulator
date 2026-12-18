@@ -29,6 +29,12 @@ from pcb_simulator.view.board_view import _decimate
 from pcb_simulator.calc.tdr import tdr_impedance, tdr_view_window
 
 
+@pytest.fixture(autouse=True)
+def _discard_unsaved_on_close(monkeypatch):
+    """Most GUI tests close boards that were never saved."""
+    monkeypatch.setattr(MainWindow, "_confirm_close_if_unsaved", lambda self: True)
+
+
 @pytest.fixture(scope="module")
 def qapp():
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -77,6 +83,7 @@ def test_save_status_shows_before_ctrl_s(tmp_path, qapp):
 
     window.margin.setValue(4.0)
     assert window.save_state.text() == "Unsaved"
+    window._confirm_close_if_unsaved = lambda: True
     window.close()
 
     again = MainWindow()
@@ -85,6 +92,20 @@ def test_save_status_shows_before_ctrl_s(tmp_path, qapp):
     assert again.windowTitle() == "PCB Simulator — usb-5ghz"
     assert again.file_project_name.text() == "usb-5ghz"
     again.close()
+
+
+def test_close_with_unsaved_changes_can_cancel(tmp_path, qapp, monkeypatch):
+    board = _copy_coupon(tmp_path)
+    window = MainWindow()
+    window.show()
+    window.open_board(board)
+    window.f_max.setValue(8.0)
+    assert window.save_state.text() == "Unsaved"
+    monkeypatch.setattr(MainWindow, "_confirm_close_if_unsaved", lambda self: False)
+    window.close()
+    assert window.isVisible()
+    monkeypatch.setattr(MainWindow, "_confirm_close_if_unsaved", lambda self: True)
+    window.close()
 
 
 def _copy_coupon(tmp_path: Path) -> Path:

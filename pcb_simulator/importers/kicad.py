@@ -407,14 +407,19 @@ def _add_footprint(board: Board, node, copper_names: list[str]):
         _add_pad(board, pad_node, ref, origin, rotation, flip, copper_names, nets)
     for line in _children(node, "fp_line"):
         _collect_fp_graphic(line, xform, board)
+        _add_fp_copper_graphic(board, line, xform, copper_names, nets, ref)
     for arc in _children(node, "fp_arc"):
         _collect_fp_graphic(arc, xform, board)
+        _add_fp_copper_graphic(board, arc, xform, copper_names, nets, ref)
     for rect in _children(node, "fp_rect"):
         _collect_fp_graphic(rect, xform, board)
+        _add_fp_copper_graphic(board, rect, xform, copper_names, nets, ref)
     for circle in _children(node, "fp_circle"):
         _collect_fp_graphic(circle, xform, board)
+        _add_fp_copper_graphic(board, circle, xform, copper_names, nets, ref)
     for poly in _children(node, "fp_poly"):
         _collect_fp_graphic(poly, xform, board)
+        _add_fp_copper_graphic(board, poly, xform, copper_names, nets, ref)
     for zone in _children(node, "zone"):
         _add_zone(board, zone, nets, transform=xform)
 
@@ -653,6 +658,64 @@ def _add_pad(board, node, ref, origin, rotation, flip, copper_names, nets: _Nets
                 source=pad.source,
             )
         )
+
+
+def _fp_graphic_as_primitive(node):
+    kind = node[0] if node else ""
+    if isinstance(kind, str) and kind.startswith("fp_"):
+        return ["gr_" + kind[3:]] + list(node[1:])
+    return node
+
+
+def _add_fp_copper_graphic(
+    board: Board,
+    node,
+    xform,
+    copper_names: list[str],
+    nets: _Nets,
+    ref: str,
+) -> None:
+    layer_node = _find(node, "layer")
+    if layer_node is None or len(layer_node) < 2:
+        return
+    layer_name = str(layer_node[1])
+    if layer_name not in copper_names:
+        return
+    width = _stroke_width(node)
+    kind = str(node[0]) if node else "fp_graphic"
+    geoms = _primitive_local(_fp_graphic_as_primitive(node))
+    if not geoms and width > 0:
+        for polyline in _graphic_polylines(node):
+            world = [xform(x, y) for x, y in polyline]
+            points = buffer_centerline(world, width)
+            if not points:
+                continue
+            board.copper.append(
+                CopperPoly(
+                    points=points,
+                    layer=layer_name,
+                    net=nets.resolve(_find(node, "net")),
+                    kind="trace",
+                    feature_mm=width,
+                    source=f"{ref}:{kind}" if ref else kind,
+                )
+            )
+        return
+    for geom in geoms:
+        for part_points, part_holes in polygon_parts(geom):
+            world_pts = [xform(x, y) for x, y in part_points]
+            world_holes = [[xform(x, y) for x, y in hole] for hole in part_holes]
+            board.copper.append(
+                CopperPoly(
+                    points=world_pts,
+                    holes=world_holes,
+                    layer=layer_name,
+                    net=nets.resolve(_find(node, "net")),
+                    kind="trace",
+                    feature_mm=width,
+                    source=f"{ref}:{kind}" if ref else kind,
+                )
+            )
 
 
 def _collect_fp_graphic(node, xform, board: Board):

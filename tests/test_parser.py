@@ -145,6 +145,26 @@ def test_rotated_footprint_uses_the_board_pad_angle():
     assert header.center == pytest.approx((71.41, 104.55))
 
 
+def test_footprint_fp_line_on_copper_imports_as_trace():
+    board = parse_kicad_pcb(
+        r"""
+        (kicad_pcb (version 20240108)
+          (layers (0 "F.Cu" signal))
+          (footprint "Antennas:NFC" (layer "F.Cu") (at 0 0)
+            (property "Reference" "AE1" (at 0 0 0) (layer "F.SilkS"))
+            (pad "1" smd circle (at 0 0) (size 1 1) (layers "F.Cu") (net "COIL_A"))
+            (pad "2" smd circle (at 10 0) (size 1 1) (layers "F.Cu") (net "COIL_B"))
+            (fp_line (start 0 0) (end 10 0) (stroke (width 0.6) (type solid)) (layer "F.Cu"))
+            (fp_line (start 10 0) (end 10 5) (stroke (width 0.6) (type solid)) (layer "F.Cu"))
+          )
+        )
+        """
+    )
+    traces = [piece for piece in board.copper if piece.kind == "trace" and piece.source.startswith("AE1:")]
+    assert len(traces) == 2
+    assert all(piece.layer == "F.Cu" for piece in traces)
+
+
 def test_custom_pad_primitives_follow_the_board_angle():
     board = parse_kicad_pcb(
         r"""

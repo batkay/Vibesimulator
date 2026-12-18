@@ -28,6 +28,28 @@ def _board() -> Board:
     return board
 
 
+def test_crop_keeps_netless_footprint_copper_when_pad_net_selected():
+    board = _board()
+    board.copper.append(
+        CopperPoly([(4, 2), (5, 2), (5, 2.6), (4, 2.6)], "F.Cu", "", "trace", source="AE1:fp_line")
+    )
+    board.pads.append(
+        Pad(
+            "AE1",
+            "1",
+            "SIG",
+            ["F.Cu"],
+            (4.2, 2.2),
+            [(4.0, 2.0), (4.4, 2.0), (4.4, 2.4), (4.0, 2.4)],
+        )
+    )
+    cropped = crop_board(
+        board,
+        CropSettings(rect=(0, 0, 10, 6), selected_nets=["SIG"], reference_net="GND"),
+    )
+    assert any(piece.source == "AE1:fp_line" for piece in cropped.copper)
+
+
 def test_crop_keeps_every_port_reference():
     board = _board()
     board.copper.append(CopperPoly([(1, 1), (1.4, 1), (1.4, 1.4), (1, 1.4)], "F.Cu", "AGND", "zone"))

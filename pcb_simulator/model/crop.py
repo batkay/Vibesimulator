@@ -188,16 +188,40 @@ def _allowed(net: str, settings: CropSettings) -> bool:
     return net in settings.selected_nets or net in kept_references(settings)
 
 
+def _footprint_pad_nets(board: Board) -> dict[str, set[str]]:
+    table: dict[str, set[str]] = {}
+    for pad in board.pads:
+        if not pad.footprint or not pad.net:
+            continue
+        table.setdefault(pad.footprint, set()).add(pad.net)
+    return table
+
+
+def _copper_allowed(poly: CopperPoly, settings: CropSettings, footprint_nets: dict[str, set[str]]) -> bool:
+    if _allowed(poly.net, settings):
+        return True
+    if poly.net or not settings.selected_nets:
+        return False
+    source = poly.source or ""
+    ref = source.split(":", 1)[0] if ":" in source else ""
+    if not ref:
+        return False
+    on_fp = footprint_nets.get(ref, set())
+    kept = set(settings.selected_nets) | kept_references(settings)
+    return bool(on_fp & kept)
+
+
 def crop_board(board: Board, settings: CropSettings, progress=None) -> CroppedBoard:
     region = region_polygon(board, settings)
     warnings: list[str] = []
     copper: list[CopperPoly] = []
+    footprint_nets = _footprint_pad_nets(board)
     total = len(board.copper)
     if progress is not None:
         progress({"event": "crop", "done": 0, "total": total})
     last = time.monotonic()
     for index, poly in enumerate(board.copper):
-        if _allowed(poly.net, settings):
+        if _copper_allowed(poly, settings, footprint_nets):
             geom = as_polygon(poly.points, poly.holes)
             if geom is not None:
                 clipped = geom.intersection(region)
