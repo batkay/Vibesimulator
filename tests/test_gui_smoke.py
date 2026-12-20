@@ -16,6 +16,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
+    QMessageBox,
     QCheckBox,
     QComboBox,
     QHeaderView,
@@ -24,7 +25,10 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
-from pcb_simulator.app import FitLabel, MainWindow, solver_exit_message
+from pcb_simulator.app import MainWindow
+from pcb_simulator.view.widgets import FitLabel
+from pcb_simulator.window.solver_process import solver_exit_message
+from pcb_simulator.calc.load import load_results
 from pcb_simulator.view.board_view import _decimate
 from pcb_simulator.calc.tdr import tdr_impedance, tdr_view_window
 
@@ -191,7 +195,7 @@ def test_window_loads_coupon_and_takes_ports(qapp, tmp_path: Path):
     assert window.add_differential_pair("P2", "P1")
     assert [(pair.positive, pair.negative) for pair in window.project.pairs] == [("P1", "P2")]
 
-    window.cells_per_feature.setValue(2)
+    window.copper_mesh.setCurrentIndex(window.copper_mesh.findData(2))
     mesh = window.preview_mesh()
     assert mesh is not None
     assert mesh.cell_count < 500_000
@@ -368,16 +372,24 @@ def test_run_tab_speed_controls_follow_the_project(qapp):
     assert run.isAncestorOf(window.boundary)
     assert run.isAncestorOf(window.stop_mode)
     assert run.isAncestorOf(window.signal_only)
+    shelf = window._shelf
+    shelf.setCurrentIndex(next(i for i in range(shelf.count()) if shelf.tabText(i) == "Run"))
+    qapp.processEvents()
+    for control in (window.boundary, window.stop_mode, window.signal_only):
+        assert control.isVisible()
+        assert control.width() >= control.minimumSizeHint().width() > 0
     assert window.boundary.currentData() == "mur"
+    stops = [window.stop_mode.itemData(i) for i in range(window.stop_mode.count())]
+    assert stops == ["energy", "tail", "crossing"]
     assert window.stop_mode.currentData() == "crossing"
     assert window.signal_only.isChecked()
     assert window.signal_only.text() == "Port nets"
     window.boundary.setCurrentIndex(window.boundary.findData("pml"))
-    window.stop_mode.setCurrentIndex(window.stop_mode.findData("energy"))
+    window.stop_mode.setCurrentIndex(window.stop_mode.findData("tail"))
     window.signal_only.setChecked(False)
     qapp.processEvents()
     assert window.project.boundary == "pml"
-    assert window.project.stop == "energy"
+    assert window.project.stop == "tail"
     assert window.project.signal_only is False
     assert window._shelf._scroll.horizontalScrollBar().maximum() == 0
     window.close()
@@ -635,24 +647,22 @@ def test_drag_zooms_the_chart_and_a_click_leaves_a_point(qapp):
         window.close()
 
 
-def test_fine_mesh_check_sets_a_tighter_pitch(qapp):
+def test_copper_mesh_dropdown_sets_the_pitch(qapp):
     window = MainWindow()
     window.show()
     qapp.processEvents()
-    assert window.cells_per_feature.value() == 2
-    assert window.fine_mesh.isChecked() is False
+    steps = [window.copper_mesh.itemData(i) for i in range(window.copper_mesh.count())]
+    assert steps == [4, 2, 1]
+    assert window.copper_mesh.currentData() == 2
     assert window.pdn_f_max.value() == pytest.approx(1.0)
     assert window.pdn_signal_mesh.isChecked() is False
-    window.fine_mesh.setChecked(True)
+    window.copper_mesh.setCurrentIndex(window.copper_mesh.findData(4))
     qapp.processEvents()
-    assert window.cells_per_feature.value() == 4
-    window.fine_mesh.setChecked(False)
+    assert window.project.cells_per_feature == 4
+    assert window.project.mesh_settings().cells_per_feature == 4
+    window.copper_mesh.setCurrentIndex(window.copper_mesh.findData(1))
     qapp.processEvents()
-    assert window.cells_per_feature.value() == 2
-    window.cells_per_feature.setValue(8)
-    qapp.processEvents()
-    assert window.fine_mesh.isChecked() is False
-    assert window.cells_per_feature.value() == 8
+    assert window.project.cells_per_feature == 1
     window.close()
 
 
@@ -1167,7 +1177,7 @@ def test_opening_an_undecayed_run_writes_the_solver_log(qapp, tmp_path: Path, mo
         decayed=np.array([False]),
     )
     shown = []
-    monkeypatch.setattr("pcb_simulator.app.QMessageBox.warning", lambda *args, **kwargs: shown.append(args))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: shown.append(args))
     window = MainWindow()
     window.open_board(board)
     qapp.processEvents()
@@ -1178,6 +1188,32 @@ def test_opening_an_undecayed_run_writes_the_solver_log(qapp, tmp_path: Path, mo
     assert "unfinished" in window.log.toPlainText()
     window.results.clear()
     assert window.results.decay_notice == ""
+    window.close()
+
+
+def test_a_non_passive_result_is_named_in_the_solver_log(qapp, tmp_path: Path, monkeypatch):
+    board = _copy_coupon(tmp_path)
+    job = board.parent / ".sim" / "current"
+    job.mkdir(parents=True)
+    freq = np.linspace(1e7, 1e8, 10)
+    s = np.full((10, 1, 1), 0.5 + 0j)
+    s[4:6, 0, 0] = -1.3
+    np.savez(
+        job / "results.npz",
+        freq=freq,
+        S=s,
+        z0=np.array([50.0]),
+        port_names=np.array(["P1"]),
+        decayed=np.array([True]),
+    )
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: None)
+    window = MainWindow()
+    window.open_board(board)
+    qapp.processEvents()
+    notice = window.results.decay_notice
+    assert "did not decay" not in notice
+    assert "50–60 MHz" in notice
+    assert "Re Z11 is negative by more than 5%" in window.log.toPlainText()
     window.close()
 
 
@@ -1203,6 +1239,40 @@ def test_opening_a_board_loads_its_saved_results(qapp, tmp_path: Path):
     assert window.board_path == board
     assert window.results._names == ["P1"]
     assert window.results._raw is not None
+    window.close()
+
+
+def test_a_cancelled_run_keeps_the_previous_results(qapp, tmp_path: Path):
+    def write(folder: Path, name: str) -> None:
+        folder.mkdir(parents=True)
+        np.savez(
+            folder / "results.npz",
+            freq=np.linspace(1e8, 5e9, 8),
+            S=np.zeros((8, 1, 1), dtype=complex),
+            z0=np.array([50.0]),
+            port_names=np.array([name]),
+            decayed=np.array([True]),
+        )
+
+    sim = tmp_path / ".sim"
+    write(sim / "current", "OLD")
+    staging = sim / "next"
+    staging.mkdir(parents=True)
+    (staging / "job.json").write_text("{}", encoding="utf-8")
+    window = MainWindow()
+    window._job_kind = "si"
+    window._job_dir = staging
+    window._on_finished(1, None)
+    assert load_results(sim / "current" / "results.npz")["port_names"] == ["OLD"]
+
+    shutil.rmtree(staging)
+    write(staging, "NEW")
+    window._job_dir = staging
+    window._on_finished(0, None)
+    assert not staging.exists()
+    assert window._job_dir == sim / "current"
+    assert load_results(sim / "current" / "results.npz")["port_names"] == ["NEW"]
+    assert window.results._names == ["NEW"]
     window.close()
 
 
@@ -1460,7 +1530,7 @@ def test_measure_follows_a_trace_and_tdr_hover_marks_it(qapp):
         qapp.processEvents()
         window.results._sync_probe(1.0e6)
         qapp.processEvents()
-        assert window.view._probe_marks[0][2] == "end of SIG"
+        assert window.view._probe_marks[0][2] == "end of route"
         assert window.view._probe_marks[0][1] == pytest.approx(6.0, abs=0.3)
     finally:
         window.close()
@@ -1658,7 +1728,7 @@ def test_update_board_replaces_the_copy_and_keeps_ports(qapp, tmp_path: Path, mo
 
 
 def test_opening_a_legacy_project_loads_results_beside_the_board(qapp, tmp_path: Path):
-    from pcb_simulator.app import project_file_for
+    from pcb_simulator.window.project_paths import project_file_for
     from pcb_simulator.project import Project, save_project
 
     board = _copy_coupon(tmp_path)

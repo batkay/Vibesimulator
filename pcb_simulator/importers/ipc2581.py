@@ -15,15 +15,21 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from ..board import Board, CopperPoly, Layer, Pad, StackLayer, Via
-from ..board.defaults import (
-    DEFAULT_COPPER_THICKNESS_MM,
-    DEFAULT_DIELECTRIC_MATERIAL,
-    DEFAULT_EPS_R,
-    DEFAULT_LOSS_TANGENT,
-    missing_dielectric_eps_warning,
+from ..board.geom import arc_points_ends, circle_world, transform_point
+from .common import (
+    MM_PER_INCH,
+    add_zone,
+    copper_layer,
+    dielectric_layer,
+    finish_stackup,
+    flip_y,
+    is_ipc2581,
+    is_unplated,
+    open_ring,
+    place_shape,
+    remember_net,
+    trace_copper,
 )
-from .exchange import finish_stackup, flip_y, remember_net
-from ..board.geom import arc_points_ends, as_polygon, buffer_centerline, circle_world, pad_polygon, transform_point
 
 _PRIMITIVES = {
     "Circle",
@@ -49,8 +55,7 @@ def load_ipc2581(path: str | Path) -> Board:
         root = ET.parse(path).getroot()
     except ET.ParseError as exc:
         raise ValueError(f"Not valid IPC-2581 XML: {exc}") from exc
-    local = _local(root.tag).upper().replace("_", "").replace("-", "")
-    if "IPC2581" not in local:
+    if not is_ipc2581(_local(root.tag)):
         raise ValueError(
             "This XML file is not IPC-2581. Export IPC-2581 from Altium or Xpedition and open that."
         )
@@ -129,7 +134,7 @@ def _unit_scale(root: ET.Element) -> float:
                 if _local(child.tag).upper().startswith("UNIT"):
                     token = _attr(child, "value", "units", "unit") or (child.text or "")
                     break
-        return 25.4 if "INCH" in token.upper() else 1.0
+        return MM_PER_INCH if "INCH" in token.upper() else 1.0
     return 1.0
 
 
@@ -187,28 +192,10 @@ def _stackup(
         if kind == "copper":
             if ref not in conductors:
                 conductors.append(ref)
-            stack.append(
-                StackLayer(name=ref, kind="copper", thickness_mm=thickness if thickness > 0 else DEFAULT_COPPER_THICKNESS_MM)
-            )
+            stack.append(copper_layer(ref, thickness))
             continue
         if kind == "dielectric":
-            if thickness > 0 and eps is None:
-                eps = DEFAULT_EPS_R
-                if loss is None:
-                    loss = DEFAULT_LOSS_TANGENT
-                board.warnings.append(missing_dielectric_eps_warning(ref))
-            elif thickness > 0 and loss is None:
-                loss = DEFAULT_LOSS_TANGENT
-            stack.append(
-                StackLayer(
-                    name=ref,
-                    kind="dielectric",
-                    thickness_mm=thickness,
-                    eps_r=eps,
-                    loss_tangent=loss,
-                    material=DEFAULT_DIELECTRIC_MATERIAL if eps else None,
-                )
-            )
+            stack.append(dielectric_layer(ref, thickness, eps, loss, board.warnings))
             continue
         if kind == "mask":
             stack.append(StackLayer(name=ref, kind="mask", thickness_mm=thickness))
@@ -232,12 +219,6 @@ def _stack_kind(ref: str, func: str, eps: float | None, conductors: list[str]) -
     return "skip"
 
 
-def _drop_close(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    if len(points) >= 2 and abs(points[0][0] - points[-1][0]) < 1e-9 and abs(points[0][1] - points[-1][1]) < 1e-9:
-        return points[:-1]
-    return points
-
-
 def _ring_from(poly: ET.Element, scale: float) -> list[tuple[float, float]]:
     points: list[tuple[float, float]] = []
     for child in list(poly):
@@ -249,7 +230,7 @@ def _ring_from(poly: ET.Element, scale: float) -> list[tuple[float, float]]:
             center = (_num(child, "centerX") * scale, _num(child, "centerY") * scale)
             arc = arc_points_ends(points[-1], end, center, _flag(child, "clockwise"))
             points.extend(arc[1:])
-    return _drop_close(points)
+    return open_ring(points)
 
 
 def _contour(el: ET.Element, scale: float) -> tuple[list[list[tuple[float, float]]], list[list[tuple[float, float]]]]:
@@ -361,21 +342,12 @@ def _add_stroke(el, net: str, board: Board, layer: str, scale: float, state: dic
     points, width, cap = _stroke_points(el, scale)
     index = state["index"]
     state["index"] += 1
-    if width is None or width <= 0 or len(points) < 2:
+    if width is None or len(points) < 2:
         return
-    ring = buffer_centerline(points, width, cap)
-    if not ring:
+    trace = trace_copper(points, width, layer, net, f"{layer}:{index}", cap)
+    if trace is None:
         return
-    board.copper.append(
-        CopperPoly(
-            points=ring,
-            layer=layer,
-            net=net,
-            kind="trace",
-            feature_mm=width,
-            source=f"{layer}:{index}",
-        )
-    )
+    board.copper.append(trace)
     remember_net(board, net)
 
 
@@ -415,33 +387,11 @@ def _stroke_points(el: ET.Element, scale: float) -> tuple[list[tuple[float, floa
 
 
 def _add_zone(el, net: str, board: Board, layer: str, state: dict) -> None:
-    from ..board.geom import polygon_parts
-
     index = state["index"]
     state["index"] += 1
-    # scale is recovered from the points already stored by _contour's caller via the element.
-    # The walk does not pass scale into zones; read it from coordinates by calling _contour
-    # with the same scale the rest of the file used. Stored on the board only after flip,
-    # so pass scale through state.
-    scale = state.get("scale", 1.0)
-    outers, holes = _contour(el, scale)
-    if not outers:
-        return
-    geom = as_polygon(outers[0], holes)
-    if geom is None:
-        return
-    for points, inner in polygon_parts(geom):
-        board.copper.append(
-            CopperPoly(
-                points=points,
-                layer=layer,
-                net=net,
-                kind="zone",
-                holes=inner,
-                source=f"{layer}:{index}",
-            )
-        )
-    remember_net(board, net)
+    outers, holes = _contour(el, state.get("scale", 1.0))
+    if outers and add_zone(board, outers[0], holes, layer, net, f"{layer}:{index}"):
+        remember_net(board, net)
 
 
 def _add_pad(el, net: str, board: Board, layer: str, dictionary, scale: float, state: dict) -> None:
@@ -515,33 +465,16 @@ def _place_primitive(el, center, rotation, mirror, scale):
     tag = _local(el.tag)
     if tag == "Circle":
         diameter = _num(el, "diameter") * scale
-        if diameter <= 0:
-            return None
-        points = pad_polygon("circle", (diameter, diameter), center, rotation, mirror)
-        return points, [], diameter
+        return place_shape("circle", diameter, diameter, center, rotation, mirror)
+    width = _num(el, "width") * scale
+    height = _num(el, "height") * scale
     if tag == "RectCenter":
-        width = _num(el, "width") * scale
-        height = _num(el, "height") * scale
-        if width <= 0 or height <= 0:
-            return None
-        points = pad_polygon("rect", (width, height), center, rotation, mirror)
-        return points, [], min(width, height)
+        return place_shape("rect", width, height, center, rotation, mirror)
     if tag == "RectRound":
-        width = _num(el, "width") * scale
-        height = _num(el, "height") * scale
         radius = _num(el, "radius", "cornerRadius") * scale
-        if width <= 0 or height <= 0:
-            return None
-        ratio = 0.0 if min(width, height) <= 0 else max(0.0, min(0.5, radius / min(width, height)))
-        points = pad_polygon("roundrect", (width, height), center, rotation, mirror, ratio)
-        return points, [], min(width, height)
+        return place_shape("roundrect", width, height, center, rotation, mirror, radius=radius)
     if tag == "Oval":
-        width = _num(el, "width") * scale
-        height = _num(el, "height") * scale
-        if width <= 0 or height <= 0:
-            return None
-        points = pad_polygon("oval", (width, height), center, rotation, mirror)
-        return points, [], min(width, height)
+        return place_shape("oval", width, height, center, rotation, mirror)
     if tag in {"Polygon", "Contour", "Polyline"}:
         outers, holes = _contour(el, scale)
         if not outers:
@@ -579,11 +512,6 @@ def _set_net(el: ET.Element | None, parents: dict) -> str:
     return ""
 
 
-def _unplated(status: str) -> bool:
-    text = status.upper().replace("-", "").replace("_", "")
-    return "NON" in text or "UNPLAT" in text or "NPTH" in text
-
-
 def _holes(root, board: Board, parents: dict, conductors: list[str], scale: float) -> None:
     if not conductors:
         return
@@ -601,7 +529,7 @@ def _holes(root, board: Board, parents: dict, conductors: list[str], scale: floa
         if start not in conductors or end not in conductors:
             start, end = conductors[0], conductors[-1]
         net = _set_net(el, parents)
-        if _unplated(_attr(el, "platingStatus", "plating") or ""):
+        if is_unplated(_attr(el, "platingStatus", "plating") or ""):
             board.holes.append(circle_world(loc, diameter / 2))
             continue
         board.vias.append(

@@ -18,7 +18,7 @@ These are the choices that change the impedance you read back.
 
 ### Copper thickness is not in the solve
 
-Each copper layer is a perfect-conductor sheet on one z plane. The thickness in the stackup is stored and shown. It does not move the next layer, and it is not meshed. The PDN grid is the exception: it uses this thickness as the foil resistance. The field solve still does not.
+Each copper layer is a conducting sheet on one z plane. The thickness in the stackup is stored and shown. It does not move the next layer, and it is not meshed. The PDN grid is the exception: it uses this thickness as the foil resistance. The field solve still does not.
 
 Only dielectric thickness separates the sheets. On a board whose prepreg is 0.1 mm, F.Cu and the copper under it are 0.1 mm apart. A 35 µm foil is not added to that gap.
 
@@ -32,7 +32,7 @@ A real foil has sidewalls. That extra capacitance lowers the characteristic impe
 
 On the thin prepreg the miss is several ohms. On a thick core it is about an ohm. Differential pairs are more sensitive still, because the odd mode uses the facing sidewalls.
 
-Conductor loss and roughness are omitted. The metal is a perfect sheet, so series R is 0. Dielectric εr is in the field solve. The tanδ on a layer is the value at 10 GHz. A layer with tanδ above 0 stores a Djordjevic–Sarkar fit: Debye poles from 1 MHz to 200 GHz, one pole per decade, DC conductivity 0. The field solve uses those poles when the installed openEMS contains the Debye updater (openEMS v0.37.0). openEMS v0.37.0-rc1 stores the property and steps it with the Lorentz updater, which reads different numbers, so on that build each layer stays at its stackup εr with no loss. A blank or 0 is lossless on either build. When the poles are applied, the ohms of a short trace move by a fraction of an ohm and the S-parameters pick up the dielectric insertion-loss slope. A constant conductivity matched at one frequency is far too lossy at the bottom of the band, and the TDR then falls along a trace whose width does not change.
+Copper is always lossy: every trace, pad, and pour is an openEMS conducting sheet with the stackup foil thickness and the Conductivity from the PDN window (5.8e7 S/m). That sheet model carries the DC resistance and the skin effect up to f max, so a coil or a resonator has finite Q. Vias are solid copper cylinders of the drill radius, which is less resistance than a plated barrel. Roughness is omitted. Dielectric εr is in the field solve. The tanδ on a layer is the value at 10 GHz. A layer with tanδ above 0 stores a Djordjevic–Sarkar fit: Debye poles from 1 MHz to 200 GHz, one pole per decade, DC conductivity 0. The field solve uses those poles when the installed openEMS contains the Debye updater (openEMS v0.37.0). openEMS v0.37.0-rc1 stores the property and steps it with the Lorentz updater, which reads different numbers, so on that build each layer stays at its stackup εr with no loss. A blank or 0 is lossless on either build. When the poles are applied, the ohms of a short trace move by a fraction of an ohm and the S-parameters pick up the dielectric insertion-loss slope. A constant conductivity matched at one frequency is far too lossy at the bottom of the band, and the TDR then falls along a trace whose width does not change.
 
 **Revisit:** extrude the foil, or widen the sheet by about the thickness, so this error is in the Z parameters. Meshing 35 µm directly needs cells smaller than the foil and pulls the timestep back down for the whole run.
 
@@ -41,6 +41,12 @@ Conductor loss and roughness are omitted. The metal is a perfect sheet, so serie
 The default 50 Ω is the termination of that lumped port, same role as a VNA or TDR. It is not the trace impedance. A 40 Ω trace on a 50 Ω port shows a reflection and about 40 Ω on the TDR. Each port can be edited.
 
 A port is a sheet from the signal copper down to that port's reference. The first click places the sheet on the signal, 0.2 mm across, and the second click names the reference. If that net is already under the first click, the sheet stays there and uses the nearest layer of that net. Otherwise it runs toward the click. The sheet reaches those two nets and no other. Each port keeps its own reference, and the crop keeps every one of them. There is no reference dropdown.
+
+openEMS spreads a port's resistance evenly along its sheet, and copper under part of the sheet shorts that part. A sheet drawn across a gap onto both pads would then act as a fraction of its R. The solve therefore keeps the resistor on the mesh edges clearly in the gap and puts copper under the rest of the drawn sheet, so the port is its typed R. That moves a pad edge by at most one cell, the same as the copper lattice. A port between layers is unchanged.
+
+A run counts as finished when openEMS reaches the energy limit, or when Crossing reaches the trace round trip with the energy below 1e-3 of its peak. Otherwise the log says it did not decay. The log also names any frequency band where the result delivers power instead of absorbing it (for one port, Re Z11 negative by more than 5% of |Z11|). A passive board cannot do that, so those points come from a field that had not settled.
+
+Stop: Tail fit (Run tab) is for a structure that rings or drains slowly, such as a coil, whose record would otherwise end before the field dies out. Every 15 s after the source pulse, each port's voltage and current probe is fitted as a sum of decaying resonances (matrix pencil, up to 24 poles, growing poles dropped), once on the last half of the record so far and once on the last 80%. Each fit continues the record until it is gone, and the S column follows. When the two columns agree within 1% on the driven port's input impedance at 98% of the frequencies, on two checks in a row, the worker writes `ABORT` and openEMS stops. The extended probes go to `exc_k/tail/` and the S parameters come from there. The recorded files are not changed. The solver log names the band where the fits still disagree. An excitation that ends on its own is extended too, and it counts as finished when one last check agrees. The step cap is not lowered; the energy limit and Max timesteps stay the backstop. The fit assumes a linear passive tail made of a few resonances. On the business-card coil it agreed with the full 800 ns record within 0.1% from a 200 ns cut. It does not fix a wrong mesh, port, or geometry.
 
 ### Differential impedance
 
@@ -66,7 +72,7 @@ The sheet-copper miss and the 0.2 mm lattice both move Zdiff. The odd mode depen
 
 ### Mesh
 
-Cells / feature defaults to 2. Every copper edge snaps to a 0.2 mm lattice. A trace or a gap thinner than that becomes one cell, so width and spacing can each be off by about 0.1 mm. Set cells / feature to 4 for a 0.1 mm lattice. The grid does not go below 0.05 mm.
+Copper mesh defaults to Standard. Every copper edge snaps to a 0.2 mm lattice. A trace or a gap thinner than that becomes one cell, so width and spacing can each be off by about 0.1 mm. Fine is a 0.1 mm lattice. The grid does not go below 0.05 mm.
 
 That width error moves impedance on its own. A pair whose gap is under 0.2 mm is a poor fit for differential work until the lattice is finer.
 
@@ -98,31 +104,30 @@ These are the controls that change that cost, and what they do to the result. Th
 | Margin | 2 mm | Grows the rectangle on every side, clipped to the outline. | Keeps ground and dielectric around the trace. A margin of 0 mm can end the reference plane at the trace and move both Z and the reflections. The absorbing boundary sits further out than this margin; the mesher adds that air on its own. |
 | Checked nets | none | Unchecked copper is omitted, so its edges are not grid lines. Each port's reference net is kept either way. | A neighbor or a return path you unchecked is absent. With nothing checked, every net in the region is in the solve. |
 | Reference net | GND when the board has one | Changes which pour is kept with the checked nets. | One-click ports run down to this net. The wrong plane is a different return path. |
-| Cells / feature | 2 | Sets the copper lattice. See the table under this one. Open space stays at a tenth of a wavelength at 5 GHz. | Trace width and gap snap to that lattice. The error is up to about half a pitch. |
+| Copper mesh | Standard 0.2 mm | Sets the copper lattice. See the table under this one. Open space stays at a tenth of a wavelength at 5 GHz. | Trace width and gap snap to that lattice. The error is up to about half a pitch. |
 | f max | 5 GHz | No mesh change. The source bandwidth and the frequency list follow f max. | The source is a Gaussian whose −20 dB frequency is f max, and the plots stop there. The TDR edge scales as 1 / f max. On the ohms plot the 10–90% rise is about 0.23 ns at 5 GHz, about 20 mm on the distance axis at εeff 2.75. The v(t) Gaussian, integrated, is a step of about 0.17 ns at 5 GHz. Doubling f max halves both. There is no S above f max. The copper grid and the open-space cell stay put, so a uniform trace keeps the same impedance. |
 | Frequency points | 401 | Applied after the timestep loop, when the recorded voltages are turned into S. A few hundred versus a few thousand is a small part of the run. | Spacing is f max / (frequency points). The TDR time record is about (frequency points) / f max long: 401 points at 5 GHz is about 80 ns. Fewer points shorten that record and hide a long line. The rise time follows f max. Frequency points do not add detail the timestep loop never computed. The first plotted frequency is one step above DC; the TDR extrapolates to DC. |
 | Energy limit | 1e-4 | Stop when the energy left in the volume has fallen by this factor. A larger number (1e-3, 1e-2) stops sooner. A smaller one keeps going. | The early TDR edge is already in the record. The tail is what you cut: late reflections, a TDR that has not settled, and low-frequency S, which needs a long record. 1e-3 is a reasonable first look. Use 1e-4 or tighter when that tail is the result you want. A run that hits the step cap instead writes that in the solver log, and the TDR plot stops after the trace. |
 | Max timesteps | 1,000,000 | Hard cap on steps. It does not make a step faster. A run that already stopped on the energy limit does not get faster if you lower this. | The cap is a step count. A finer mesh has a shorter timestep, so the same cap covers fewer nanoseconds. Hitting the cap truncates the record the same way a loose energy limit does. The solver log says the run did not decay, and the TDR plot stops once the trace is past. Raise it only when a run is hitting it with energy still in the box. |
 | Threads | auto (every core) | Passed into the timestep loop. The loop often levels off around 4–8 cores; more cores then add little. | Same mesh and the same excitation. The ohms do not move. |
 | Boundary | MUR | MUR is two air cells on each side. PML is eight absorber cells plus those two air cells. The PDN field run uses PML. | MUR shortens the air box. A wall close to the copper can reflect a little. The trace impedance is the copper and the stackup. |
-| Stop | Crossing | Crossing caps the S-parameter steps at one trip to the end of the longest trace and back, at the speed in the slowest dielectric, plus 15% of that trip and two edges at f max so the reflection at that end can rise, plus the length of the source pulse. It stays at or under Max timesteps. The energy limit can stop earlier. Energy uses Max timesteps as the only step cap. The PDN field run uses Energy. The number written in `job.json` stays the typed cap. | The solve ends once the reflection from the far end has come back and had time to show. The ohms plot keeps the scale of the trace, so that open runs off the top. Hitting Max timesteps before that return is marked as not decayed. |
+| Stop | Crossing | Listed most to least accurate. Energy uses Max timesteps as the only step cap; the PDN field run uses Energy. Tail fit stops once two fits of the decaying tail agree and continues the record from the fit (see above). Crossing caps the S-parameter steps at one trip to the end of the longest trace and back, at the speed in the slowest dielectric, plus 15% of that trip and two edges at f max so the reflection at that end can rise, plus the length of the source pulse. Every mode stays at or under Max timesteps, and the energy limit can stop earlier. The number written in `job.json` stays the typed cap. | Energy keeps every late reflection. Tail fit keeps them as long as the tail is a few decaying resonances. Crossing ends once the reflection from the far end has come back and had time to show; the ohms plot keeps the scale of the trace, so that open runs off the top. Hitting Max timesteps first is marked as not decayed. |
 | Port nets | on | With no nets checked, the S-parameter run keeps the port nets and each reference. Reference vias farther than 1.5 mm from that signal copper are omitted. With no rectangle, the region follows those port nets plus the margin. Nets you check are kept. The PDN run uses the power net and its reference. | Copper without a port is absent, and a distant return via is absent. The pour of the reference stays inside the region. |
 | How many ports | — | One full timestep run per port. A differential pair is computed from those runs and adds none. | You only get S, Z, and TDR for the ports you placed. |
 | Port R | 50 Ω | No mesh change. | The termination at that port. A trace that is not 50 Ω reflects. This is separate from the trace impedance. |
-| Stackup thickness, εr, tanδ | from the board | εr sets the open-space cell, a tenth of a wavelength at 5 GHz, so a higher εr makes that cell slightly finer. f max does not. Dielectric thickness can change the z count: a slab uses up to 4 cells, and never finer than 0.05 mm. A 0.1 mm prepreg is two cells. Copper thickness is stored and is not meshed. tanδ does not change the mesh. | εr and dielectric height are the impedance. tanδ is the 10 GHz loss tangent. The job stores Debye poles from 1 MHz to 200 GHz. The field solve uses them when openEMS has the Debye updater. Otherwise the layer stays at this εr with no loss. A blank or 0 is lossless. When the poles are applied, the ohms of a short trace move by a fraction of an ohm. |
+| Stackup thickness, εr, tanδ | from the board | A value in the board file is used as written. A dielectric with thickness and no εr imports as 4.5 with a warning, and one with no tanδ imports as 0.02. A copper layer with no thickness imports as 35 µm. KiCad, ODB++, and IPC-2581 follow the same rule. εr sets the open-space cell, a tenth of a wavelength at 5 GHz, so a higher εr makes that cell slightly finer. f max does not. Dielectric thickness can change the z count: a slab uses up to 4 cells, and never finer than 0.05 mm. A 0.1 mm prepreg is two cells. Copper thickness is stored and is not meshed. tanδ does not change the mesh. | εr and dielectric height are the impedance. tanδ is the 10 GHz loss tangent. The job stores Debye poles from 1 MHz to 200 GHz. The field solve uses them when openEMS has the Debye updater. Otherwise the layer stays at this εr with no loss. A blank or 0 is lossless. When the poles are applied, the ohms of a short trace move by a fraction of an ohm. |
 | Display Z0 | first port's R | Redraws the plots from the saved S matrix. | Renormalizes the single-ended curves. Differential curves use twice this value. |
 | εeff | from the top dielectric | Redraws the TDR distance axis. | Constant-velocity scale only. It moves the millimeter axis and leaves ohms and S alone. |
 
-Copper lattice for **Cells / feature**. The pitch is 0.4 mm divided by that count, and it never goes below 0.05 mm.
+Copper lattice for **Copper mesh**, most to least accurate. The project file stores it as `cells_per_feature` (4, 2, 1); an older file with another count loads as the nearest choice.
 
-| Cells / feature | Lattice | Practical effect |
+| Copper mesh | Lattice | Practical effect |
 | --- | --- | --- |
-| 1 | 0.4 mm | Fastest copper grid. Width and gap can each be off by about 0.2 mm. |
-| 2 | 0.2 mm | Default. About 0.1 mm of width or gap error. A gap under 0.2 mm is one cell. |
-| 4 | 0.1 mm | About four times the cells on the copper, and about twice as many timesteps, in the refined part of the mesh. Open space stays coarse, so a small crop slows by less than that. |
-| 8 and above | 0.05 mm | The floor. Higher counts do not refine further. |
+| Fine | 0.1 mm | About four times the cells on the copper, and about twice as many timesteps, in the refined part of the mesh. Open space stays coarse, so a small crop slows by less than that. |
+| Standard | 0.2 mm | Default. About 0.1 mm of width or gap error. A gap under 0.2 mm is one cell. |
+| Coarse | 0.4 mm | Fastest copper grid. Width and gap can each be off by about 0.2 mm. |
 
-A first look that should finish sooner: leave Boundary on MUR, Stop on Crossing, and Port nets on. Crop to the traces when the route is short, leave the margin at 2 mm, place the ports, keep cells / feature at 1 or 2, set f max to the highest frequency you will read, and set the energy limit to 1e-3. Preview the mesh and read the cell count before Run. Move to PML, Stop Energy, cells / feature 4, and an energy limit of 1e-4 when that preview is a size you can stand and you need the tail.
+A first look that should finish sooner: leave Boundary on MUR, Stop on Crossing, and Port nets on. Crop to the traces when the route is short, leave the margin at 2 mm, place the ports, keep Copper mesh on Standard or Coarse, set f max to the highest frequency you will read, and set the energy limit to 1e-3. Preview the mesh and read the cell count before Run. Move to PML, Stop Energy, Copper mesh Fine, and an energy limit of 1e-4 when that preview is a size you can stand and you need the tail.
 
 These are fixed in the mesher and are not on the panel. Open space is 10 cells per wavelength at 5 GHz, and it does not follow f max. The grid grows by at most 1.4× from one cell to the next. Each dielectric gets up to 4 cells. The air border around the crop is the cells spent grading from the copper pitch out to the wavelength cell, then the outer band from Boundary: two air cells for MUR, or eight absorber cells plus those two for PML.
 
@@ -148,7 +153,7 @@ Coordinates stay in the KiCad frame: +X right, +Y down, matching the KiCad canva
 
 ## Not in this version
 
-Foil sidewalls in the FDTD mesh, roughness, conductor loss in the field solve, solder mask, an odd-mode source, editing copper, IBIS models, eye diagrams, field dumps, far field, and a 3D view. Placed RLC parts belong to the PDN grid. The S-parameter run ignores them. Differential impedance is derived from the single-ended S matrix, as described above.
+Foil sidewalls in the FDTD mesh, roughness, solder mask, an odd-mode source, editing copper, IBIS models, eye diagrams, field dumps, far field, and a 3D view. Placed RLC parts belong to the PDN grid. The S-parameter run ignores them. Differential impedance is derived from the single-ended S matrix, as described above.
 
 ## Debug
 
@@ -170,15 +175,15 @@ PCB_SIM {"event": "done", "results": "...", "decayed": true}
 
 After the geometry is in, openEMS builds the FDTD operator by walking every cell. It prints `Multithreaded operator using N threads` and then nothing until that walk finishes. The app adds an elapsed-time line every 10 seconds until `openEMS_run_stats.txt` appears, which is when the timestep loop has started. The timestep, speed, and energy lines then show up in the same dock. The dock keeps the last 2000 lines, and unused-polygon warnings can push the engine lines out of view.
 
-The S-parameter job folder is `<project>\.sim\current`. The project folder holds the project file, a copy of the board under `board\`, and `.sim`. A new S-parameter run deletes `.sim\current` and writes it again. A PDN run writes `.sim\pdn` beside it and leaves `.sim\current` alone. A `.pcbsim.json` that still sits beside the board keeps `.sim` next to that board. While a run is open:
+The project folder holds the project file, a copy of the board under `board\`, and `.sim`. `.sim\current` is the last S-parameter run that finished. A new S-parameter run deletes `.sim\next` and writes there. When every port has finished, `.sim\next` replaces `.sim\current`. Cancel, a solver failure, or closing the window leaves `.sim\current` and its results as they were. A PDN run writes `.sim\pdn` beside it and leaves `.sim\current` alone. A `.pcbsim.json` that still sits beside the board keeps `.sim` next to that board. While a run is open:
 
 | Path | What it tells you |
 | --- | --- |
-| `.sim\current\job.json` | Mesh, port R, f max, step cap, `threads` (`null` means auto) |
-| `.sim\current\exc_0\` | First port. `exc_1` is the second port, and so on |
-| `.sim\current\exc_0\openEMS_run_stats.txt` | Live timestep log. A header and no data rows means the loop has not recorded a step yet |
-| `.sim\current\exc_0\openEMS_stats.txt` | Written when that port’s excitation stops. Iteration count below the step cap means the energy limit stopped it |
-| `.sim\current\results.npz` | The solved S, Z, TDR, and waveforms. The `.pcbsim.json` file does not contain them. Opening that project loads this file and, when it is present, `.sim\pdn`. A launch with no path starts empty |
+| `.sim\next\job.json` | Mesh, port R, f max, step cap, `threads` (`null` means auto) |
+| `.sim\next\exc_0\` | First port. `exc_1` is the second port, and so on |
+| `.sim\next\exc_0\openEMS_run_stats.txt` | Live timestep log. A header and no data rows means the loop has not recorded a step yet |
+| `.sim\next\exc_0\openEMS_stats.txt` | Written when that port’s excitation stops. Iteration count below the step cap means the energy limit stopped it |
+| `.sim\current\results.npz` | The solved S, Z, TDR, and waveforms from the last finished run, beside that run's `job.json` and `exc_*` folders. The `.pcbsim.json` file does not contain them. Opening that project loads this file and, when it is present, `.sim\pdn`. A launch with no path starts empty |
 | `.sim\pdn\result.npz` | DC drops, voltage and current-density cells, and the AC impedance. Written when a PDN run succeeds |
 | `.sim\pdn\meta.json` | Whether that PDN run succeeded, its message, and its warnings |
 
@@ -198,4 +203,4 @@ $p.Refresh()
 '{0:N2} cores, {1:N0} MB' -f (($p.CPU - $cpu) / ((Get-Date) - $t).TotalSeconds), ($p.WorkingSet64 / 1MB)
 ```
 
-The worker command line ends in `.sim\current`. Closing the app, or Cancel, kills it. A solve that is already running keeps the mesh and thread count it started with.
+The worker command line ends in `.sim\next`. Closing the app, or Cancel, kills it. A solve that is already running keeps the mesh and thread count it started with.

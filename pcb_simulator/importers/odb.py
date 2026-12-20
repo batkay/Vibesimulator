@@ -22,14 +22,19 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from ..board import Board, CopperPoly, Layer, Pad, StackLayer, Via
-from ..board.defaults import (
-    DEFAULT_COPPER_THICKNESS_MM,
-    DEFAULT_DIELECTRIC_MATERIAL,
-    DEFAULT_EPS_R,
-    DEFAULT_LOSS_TANGENT,
-    missing_dielectric_eps_warning,
+from .common import (
+    MM_PER_INCH,
+    clean_geometry,
+    copper_layer,
+    dielectric_layer,
+    finish_stackup,
+    flip_y,
+    is_unplated,
+    open_ring,
+    place_shape,
+    remember_net,
+    walk_dirs,
 )
-from .exchange import finish_stackup, flip_y, remember_net
 from ..board.geom import (
     arc_points_ends,
     as_polygon,
@@ -70,9 +75,9 @@ def symbol_mm(value: float, file_unit: str, suffix: str | None = None) -> float:
     if forced == "M":
         return value / 1000.0
     if forced == "I":
-        return value / 1000.0 * 25.4
+        return value / 1000.0 * MM_PER_INCH
     inch = file_unit.upper().startswith("IN")
-    scale = 25.4 if inch else 1.0
+    scale = MM_PER_INCH if inch else 1.0
     thousandths = value / 1000.0 * scale
     if abs(thousandths) < 0.01 and abs(value) >= 0.05:
         return value * scale
@@ -130,7 +135,7 @@ def find_job_root(path: Path) -> Path | None:
         return path
     if not path.is_dir():
         return None
-    for directory, dirnames, _filenames in _walk(path):
+    for directory, dirnames, _filenames in walk_dirs(path):
         for name in dirnames:
             if name.lower() != "matrix":
                 continue
@@ -138,20 +143,6 @@ def find_job_root(path: Path) -> Path | None:
             if _is_job(root):
                 return root
     return None
-
-
-def _walk(path: Path):
-    # os.walk follows symlinks we do not want; a plain stack stays inside the extract.
-    stack = [path]
-    while stack:
-        current = stack.pop()
-        try:
-            children = list(current.iterdir())
-        except OSError:
-            continue
-        dirnames = [child.name for child in children if child.is_dir()]
-        yield current, dirnames, [child.name for child in children if child.is_file()]
-        stack.extend(child for child in children if child.is_dir())
 
 
 def _read_text(path: Path) -> str | None:
@@ -238,13 +229,7 @@ def _net_from_attrs(attrs: dict[str, str]) -> str | None:
 
 
 def _is_npth(attrs: dict[str, str]) -> bool:
-    for key, value in attrs.items():
-        blob = f"{key} {value}".lower().replace("-", "_")
-        if any(token in blob for token in ("nplt", "unplated", "non_plated", "nonplated", "npth")):
-            return True
-        if value.strip().lower() in {"non", "np"}:
-            return True
-    return False
+    return any(is_unplated(key) or is_unplated(value) for key, value in attrs.items())
 
 
 def _parse_orient(tokens: list[str]) -> tuple[float, bool]:
@@ -306,33 +291,20 @@ def _place(local: list[tuple[float, float]], center, rotation: float, mirror: bo
     return [transform_point(x, y, center, rotation, mirror) for x, y in local]
 
 
-def _ring(local: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    if len(local) >= 2 and abs(local[0][0] - local[-1][0]) < 1e-9 and abs(local[0][1] - local[-1][1]) < 1e-9:
-        return local[:-1]
-    return local
-
-
 def _symbol_points(sym: Symbol, center, rotation: float, mirror: bool) -> tuple[list, list[list], float] | None:
     dims = sym.dims
     if not dims or dims[0] <= 0:
         return None
-    feature = min(abs(value) for value in dims[:2]) if dims else None
     if sym.kind in {"r", "hole"}:
-        points = pad_polygon("circle", (dims[0], dims[0]), center, rotation, mirror)
-        return points, [], dims[0]
+        return place_shape("circle", dims[0], dims[0], center, rotation, mirror)
     if sym.kind == "s":
-        points = pad_polygon("rect", (dims[0], dims[0]), center, rotation, mirror)
-        return points, [], dims[0]
-    if sym.kind == "rect" and len(dims) >= 2 and dims[1] > 0:
-        if sym.rounded and len(dims) >= 3 and min(dims[0], dims[1]) > 0:
-            ratio = max(0.0, min(0.5, dims[2] / min(dims[0], dims[1])))
-            points = pad_polygon("roundrect", (dims[0], dims[1]), center, rotation, mirror, ratio)
-        else:
-            points = pad_polygon("rect", (dims[0], dims[1]), center, rotation, mirror)
-        return points, [], min(dims[0], dims[1])
-    if sym.kind == "oval" and len(dims) >= 2 and dims[1] > 0:
-        points = pad_polygon("oval", (dims[0], dims[1]), center, rotation, mirror)
-        return points, [], min(dims[0], dims[1])
+        return place_shape("rect", dims[0], dims[0], center, rotation, mirror)
+    if sym.kind == "rect" and len(dims) >= 2:
+        if sym.rounded and len(dims) >= 3:
+            return place_shape("roundrect", dims[0], dims[1], center, rotation, mirror, radius=dims[2])
+        return place_shape("rect", dims[0], dims[1], center, rotation, mirror)
+    if sym.kind == "oval" and len(dims) >= 2:
+        return place_shape("oval", dims[0], dims[1], center, rotation, mirror)
     if sym.kind == "di":
         width = dims[0]
         height = dims[1] if len(dims) > 1 else dims[0]
@@ -363,7 +335,7 @@ def _symbol_points(sym: Symbol, center, rotation: float, mirror: bool) -> tuple[
         outer = pad_polygon("rect", (dims[0], dims[0]), center, rotation, mirror)
         inner = pad_polygon("rect", (dims[1], dims[1]), center, rotation, mirror)
         return outer, [inner], dims[1]
-    return None if feature is None else None
+    return None
 
 
 def _stroke_width(sym: Symbol) -> tuple[float, str] | None:
@@ -381,16 +353,6 @@ def _geom_from_points(points, holes=None) -> BaseGeometry | None:
     return poly
 
 
-def _clean(geom: BaseGeometry | None) -> BaseGeometry | None:
-    if geom is None or geom.is_empty:
-        return None
-    if not geom.is_valid:
-        geom = geom.buffer(0)
-    if geom.is_empty:
-        return None
-    return geom
-
-
 def _read_surface(rows: list[str], start: int, scale: float = 1.0) -> tuple[BaseGeometry | None, list, list, int]:
     islands: list[tuple[list, list]] = []
     holes: list[list] = []
@@ -400,7 +362,7 @@ def _read_surface(rows: list[str], start: int, scale: float = 1.0) -> tuple[Base
     def store() -> None:
         nonlocal ring
         if len(ring) >= 3:
-            closed = _ring(ring)
+            closed = open_ring(ring)
             if hole_mode and islands:
                 islands[-1][1].append(closed)
             elif hole_mode:
@@ -450,13 +412,13 @@ def _read_surface(rows: list[str], start: int, scale: float = 1.0) -> tuple[Base
         if area > largest_area:
             largest_area = area
             largest = (outer, inner)
-    geom = _clean(unary_union(geoms)) if geoms else None
+    geom = clean_geometry(unary_union(geoms)) if geoms else None
     if largest is None:
         return geom, [], [], index
     outer, inner = largest
     if holes:
         inner = [*inner, *holes]
-        geom = _clean(_geom_from_points(outer, inner))
+        geom = clean_geometry(_geom_from_points(outer, inner))
     return geom, outer, inner, index
 
 
@@ -530,7 +492,7 @@ class _FileParser:
                 continue
             if kind == "S":
                 polarity = parts[1].upper()[:1] if len(parts) > 1 else "P"
-                scale = 25.4 if self.unit == "INCH" else 1.0
+                scale = MM_PER_INCH if self.unit == "INCH" else 1.0
                 geom, outer, holes, cursor = _read_surface(rows, cursor + 1, scale)
                 features.append(
                     Feat(
@@ -677,7 +639,7 @@ class _FileParser:
         )
 
     def _scale(self, value: float) -> float:
-        return value * 25.4 if self.unit == "INCH" else value
+        return value * MM_PER_INCH if self.unit == "INCH" else value
 
     def _place_symbol(self, sym: Symbol, center, rotation: float, mirror: bool):
         if sym.kind == "custom":
@@ -689,7 +651,7 @@ class _FileParser:
             if abs(rotation) > 1e-9:
                 geom = shp_rotate(geom, rotation, origin=(0.0, 0.0))
             geom = shp_translate(geom, center[0], center[1])
-            geom = _clean(geom)
+            geom = clean_geometry(geom)
             if geom is None:
                 return None
             parts = polygon_parts(geom)
@@ -726,7 +688,7 @@ class _FileParser:
             return None
         nested = _FileParser(self.job, allow_custom=False)
         geoms = [feat.geom for feat in nested.parse(text) if feat.polarity != "N" and feat.geom is not None]
-        geom = _clean(unary_union(geoms)) if geoms else None
+        geom = clean_geometry(unary_union(geoms)) if geoms else None
         if geom is None:
             self.unknown += 1
         self._custom[name] = geom
@@ -907,14 +869,14 @@ def _commit_layer(
     if not positive and outline is not None:
         base = outline
         if cutouts:
-            base = _clean(base.difference(_clean(unary_union(cutouts)) or base))
+            base = clean_geometry(base.difference(clean_geometry(unary_union(cutouts)) or base))
             cutouts = []
         if base is not None:
             extras.setdefault(layer_net, []).append(base)
         if not layer_net:
             board.warnings.append(f"Negative layer {layer} has no net, so its plane is unassigned.")
 
-    cut = _clean(unary_union(cutouts)) if cutouts else None
+    cut = clean_geometry(unary_union(cutouts)) if cutouts else None
     nets = set(groups) | set(extras)
     for net in nets:
         feats = groups.get(net, [])
@@ -922,9 +884,9 @@ def _commit_layer(
         geoms.extend(extras.get(net, []))
         if not geoms:
             continue
-        merged = _clean(unary_union(geoms))
+        merged = clean_geometry(unary_union(geoms))
         if merged is not None and cut is not None:
-            merged = _clean(merged.difference(cut))
+            merged = clean_geometry(merged.difference(cut))
         if merged is None:
             continue
         records = [feat.record for feat in feats]
@@ -994,7 +956,7 @@ def _layer_attr(layer_dir: Path | None, job_unit: str) -> tuple[str, dict[str, s
 def _to_mm(value: float | None, unit: str) -> float | None:
     if value is None:
         return None
-    return value * 25.4 if unit == "INCH" else value
+    return value * MM_PER_INCH if unit == "INCH" else value
 
 
 def load_odb(path: str | Path) -> Board:
@@ -1066,9 +1028,7 @@ def _load_job(root: Path) -> Board:
         layer_dir = _find_child(layers_dir, name) if layers_dir is not None else None
         unit, attrs = _layer_attr(layer_dir, job_unit)
         thickness = _to_mm(_pick(attrs, _THICK_KEYS), unit)
-        stack.append(
-            (order, StackLayer(name=name, kind="copper", thickness_mm=thickness if thickness else DEFAULT_COPPER_THICKNESS_MM))
-        )
+        stack.append((order, copper_layer(name, thickness)))
         board.layers.append(Layer(id=len(board.layers), name=name, kind="signal"))
     for order, name, _polarity, _row in dielectrics:
         layer_dir = _find_child(layers_dir, name) if layers_dir is not None else None
@@ -1076,26 +1036,7 @@ def _load_job(root: Path) -> Board:
         thickness = _to_mm(_pick(attrs, _THICK_KEYS), unit) or 0.0
         eps = _pick(attrs, _EPS_KEYS)
         loss = _pick(attrs, _LOSS_KEYS)
-        if thickness > 0 and eps is None:
-            eps = DEFAULT_EPS_R
-            if loss is None:
-                loss = DEFAULT_LOSS_TANGENT
-            board.warnings.append(missing_dielectric_eps_warning(name))
-        elif thickness > 0 and loss is None:
-            loss = DEFAULT_LOSS_TANGENT
-        stack.append(
-            (
-                order,
-                StackLayer(
-                    name=name,
-                    kind="dielectric",
-                    thickness_mm=thickness,
-                    eps_r=eps,
-                    loss_tangent=loss,
-                    material=DEFAULT_DIELECTRIC_MATERIAL if eps else None,
-                ),
-            )
-        )
+        stack.append((order, dielectric_layer(name, thickness, eps, loss, board.warnings)))
     for order, name, _polarity, _row in masks:
         layer_dir = _find_child(layers_dir, name) if layers_dir is not None else None
         unit, attrs = _layer_attr(layer_dir, job_unit)

@@ -17,6 +17,7 @@ from pathlib import Path
 from .board import StackLayer
 from .model.crop import CropSettings
 from .model.mesh import MeshSettings, PortBox
+from .sim.stop import STOP_MODES
 
 
 @dataclass
@@ -87,10 +88,12 @@ class Project:
     nr_ts: int = 1_000_000
     threads: int | None = None
     eps_eff: float | None = None
+    # Copper mesh dropdown: 4 Fine 0.1 mm, 2 Standard 0.2 mm, 1 Coarse 0.4 mm.
     cells_per_feature: int = 2
     # Missing keys in an older project file load as these. The S-parameter run
     # uses them. The PDN field run keeps PML, the energy limit, and the typed cap.
     boundary: str = "mur"
+    # Stop dropdown, most to least accurate: energy, tail, crossing.
     stop: str = "crossing"
     signal_only: bool = True
     stackup: list[dict] | None = None
@@ -277,9 +280,9 @@ def load_project(path: str | Path) -> Project:
         nr_ts=int(data.get("nr_ts", 1_000_000)),
         threads=data.get("threads"),
         eps_eff=data.get("eps_eff"),
-        cells_per_feature=int(data.get("cells_per_feature", 2)),
+        cells_per_feature=copper_mesh_step(data.get("cells_per_feature", 2)),
         boundary=_choice(data.get("boundary", "mur"), ("mur", "pml"), "mur"),
-        stop=_choice(data.get("stop", "crossing"), ("crossing", "energy"), "crossing"),
+        stop=_stop_from(data),
         signal_only=bool(data.get("signal_only", True)),
         stackup=data.get("stackup"),
         vrm=_terminal_from(data.get("vrm")),
@@ -304,6 +307,25 @@ def _choice(value, allowed: tuple[str, ...], fallback: str) -> str:
     if text in allowed:
         return text
     return fallback
+
+
+COPPER_MESH_STEPS = (4, 2, 1)
+
+
+def copper_mesh_step(value) -> int:
+    """Nearest Copper mesh choice. An older file can hold any cells / feature."""
+    try:
+        count = float(value)
+    except (TypeError, ValueError):
+        return 2
+    return min(COPPER_MESH_STEPS, key=lambda step: (abs(step - count), -step))
+
+
+def _stop_from(data: dict) -> str:
+    """An older file stored Extrapolate tail as its own ``tail_fit`` key."""
+    if data.get("tail_fit"):
+        return "tail"
+    return _choice(data.get("stop", "crossing"), STOP_MODES, "crossing")
 
 
 def suggest_power_net(names: list[str]) -> str:

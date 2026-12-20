@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from pcb_simulator.sim.djordjevic import F_MEAS_HZ, debye_fit, dielectric_fields, permittivity
+from pcb_simulator.sim.dielectric.djordjevic import F_MEAS_HZ, debye_fit, dielectric_fields, permittivity
 
 
 def _tand(eps: complex) -> float:
@@ -41,7 +41,7 @@ def test_octave_example_point_matches_at_its_measurement_frequency():
 
 
 def test_debye_updater_is_recognized_by_its_extension_name():
-    from pcb_simulator.sim.worker import engine_supports_debye
+    from pcb_simulator.sim.dielectric.engine import engine_supports_debye
 
     mark = "Debye Dispersive Material Extension"
     assert engine_supports_debye(mark.encode("utf-8"))
@@ -50,11 +50,11 @@ def test_debye_updater_is_recognized_by_its_extension_name():
 
 
 def test_engine_search_includes_the_windows_dll(monkeypatch):
-    from pcb_simulator.sim.worker import _engine_files
+    from pcb_simulator.sim.dielectric.engine import engine_files
 
     monkeypatch.setenv("OPENEMS_INSTALL_PATH", r"C:\openEMS-test")
     monkeypatch.delenv("CSXCAD_INSTALL_PATH", raising=False)
-    assert any(path.name == "openEMS.dll" for path in _engine_files())
+    assert any(path.name == "openEMS.dll" for path in engine_files())
 
 
 def test_blank_or_zero_loss_tangent_stays_a_constant_permittivity():

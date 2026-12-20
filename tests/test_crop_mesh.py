@@ -350,7 +350,7 @@ def test_crossing_stop_covers_two_passes_and_the_source_pulse(capsys):
     import math
 
     from pcb_simulator.sim.job import prepare
-    from pcb_simulator.sim.worker import apply_stop, crossing_steps
+    from pcb_simulator.sim.stop import apply_stop, crossing_steps
 
     job = {
         "stop": "crossing",
@@ -407,7 +407,7 @@ def test_crossing_stop_covers_two_passes_and_the_source_pulse(capsys):
 def test_trace_stop_waits_for_the_open_to_rise():
     import math
 
-    from pcb_simulator.sim.worker import crossing_steps
+    from pcb_simulator.sim.stop import crossing_steps
 
     job = {
         "stop": "crossing",
@@ -432,8 +432,10 @@ def test_trace_stop_waits_for_the_open_to_rise():
     assert crossing_steps(slower) > expected
 
 
-def test_trace_round_trip_counts_as_finished():
-    from pcb_simulator.sim.worker import _completed, apply_stop, crossing_steps
+def test_trace_round_trip_counts_as_finished_only_once_settled(tmp_path):
+    from pcb_simulator.sim.stop import apply_stop, crossing_steps
+    from pcb_simulator.sim.stop import completed as _completed
+    from pcb_simulator.sim.stop import energy_left as _energy_left
 
     job = {
         "stop": "crossing",
@@ -447,7 +449,18 @@ def test_trace_round_trip_counts_as_finished():
     assert job["nr_ts"] == 1_000_000
     assert stepped["nr_ts"] == crossing_steps(job)
     assert stepped["stop_kind"] == "trace"
-    assert _completed(False, stepped) is True
+    assert _completed(False, stepped, 1e-4) is True
+    assert _completed(False, stepped, 0.3) is False
+    assert _completed(False, stepped, None) is False
     assert _completed(True, stepped) is True
-    assert _completed(False, {}) is False
+    assert _completed(False, {}, 1e-6) is False
     assert _completed(None, stepped) is None
+
+    stats = tmp_path / "openEMS_run_stats.txt"
+    stats.write_text(
+        "%time\ttimestep\tspeed\tenergy\n1\t100\t1e7\t1e-20\n2\t200\t1e7\t2e-13\n3\t300\t1e7\t1.4e-15\n",
+        encoding="utf-8",
+    )
+    assert _energy_left(tmp_path) == pytest.approx(1.4e-15 / 2e-13)
+    (tmp_path / "openEMS_run_stats.txt").write_text("%time\ttimestep\tspeed\tenergy\n", encoding="utf-8")
+    assert _energy_left(tmp_path) is None

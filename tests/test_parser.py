@@ -202,6 +202,18 @@ def _span(points):
     return (max(xs) - min(xs), max(ys) - min(ys))
 
 
+def test_dielectric_eps_from_the_file_wins_and_a_missing_one_is_45_with_a_warning():
+    given = parse_kicad_pcb(FIXTURE.replace("(epsilon_r 4.5)", "(epsilon_r 3.66)"))
+    layer = next(layer for layer in given.stackup if layer.kind == "dielectric")
+    assert layer.eps_r == pytest.approx(3.66)
+    assert not any("no dielectric constant" in warning for warning in given.warnings)
+
+    missing = parse_kicad_pcb(FIXTURE.replace("(epsilon_r 4.5)", ""))
+    layer = next(layer for layer in missing.stackup if layer.kind == "dielectric")
+    assert layer.eps_r == pytest.approx(4.5)
+    assert any("dielectric 1 has thickness but no dielectric constant" in warning for warning in missing.warnings)
+
+
 def test_arc_quarter_circle_is_round():
     from pcb_simulator.board.geom import arc_points_three
 

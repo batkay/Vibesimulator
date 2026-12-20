@@ -18,7 +18,7 @@ import math
 
 import numpy as np
 
-from ..board.defaults import DEFAULT_EPS_R
+from ...board.defaults import DEFAULT_EPS_R
 
 # The Octave helper's ε0. DC conductivity is 0, so this value does not move the fit.
 EPS0 = 8.8541878128e-12

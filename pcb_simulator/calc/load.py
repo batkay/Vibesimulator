@@ -1,7 +1,9 @@
 """Read a finished ``results.npz``.
 
 Arrays are ``freq``, ``S``, ``z0``, ``port_names``, ``decayed``, and ``t_k``,
-``v_k``, ``i_k`` for each excitation. This file does not compute them.
+``v_k``, ``i_k`` for each excitation. ``S_tdr`` is there when ``S`` was damped
+for a run that did not settle; otherwise it loads as ``S``. This file does not
+compute them.
 """
 
 from __future__ import annotations
@@ -28,9 +30,11 @@ def load_results(path: str | Path) -> dict:
     if "decayed" in data:
         decayed = bool(np.asarray(data["decayed"]).reshape(-1)[0])
     names = [str(name) for name in np.asarray(data["port_names"])]
+    S = np.asarray(data["S"], dtype=complex)
     return {
         "freq": np.asarray(data["freq"], dtype=float),
-        "S": np.asarray(data["S"], dtype=complex),
+        "S": S,
+        "S_tdr": np.asarray(data["S_tdr"], dtype=complex) if "S_tdr" in data else S,
         "z0": np.asarray(data["z0"], dtype=float),
         "port_names": names,
         "decayed": decayed,

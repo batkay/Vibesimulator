@@ -7,13 +7,13 @@ or a .zip, .tar, .tgz, or .tar.gz archive.
 
 from __future__ import annotations
 
-import os
 import tarfile
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..board import Board
+from .common import is_ipc2581, walk_dirs
 from .ipc2581 import load_ipc2581
 from .kicad import load_kicad_pcb
 from .odb import find_job_root, load_odb
@@ -64,7 +64,7 @@ def _sniff(path: Path) -> Board:
     head = data.decode("utf-8", "replace")
     if "kicad_pcb" in head:
         return load_kicad_pcb(path)
-    if "IPC-2581" in head or "IPC2581" in head:
+    if is_ipc2581(head):
         return load_ipc2581(path)
     if tarfile.is_tarfile(path):
         return _load_archive(path)
@@ -104,13 +104,13 @@ def _load_archive(path: Path) -> Board:
 
 
 def _find_ipc(dest: Path) -> Path | None:
-    for directory, _dirnames, filenames in os.walk(dest):
+    for directory, _dirnames, filenames in walk_dirs(dest):
         for name in filenames:
             if not name.lower().endswith((".xml", ".cvg", ".ipc2581")):
                 continue
-            candidate = Path(directory) / name
+            candidate = directory / name
             head = candidate.read_text(encoding="utf-8", errors="replace")[:4000]
-            if "IPC-2581" in head or "IPC2581" in head:
+            if is_ipc2581(head):
                 return candidate
     return None
 

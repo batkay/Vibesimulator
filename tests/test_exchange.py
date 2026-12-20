@@ -378,7 +378,7 @@ def test_zip_slip_is_rejected(tmp_path: Path):
 
 def test_project_file_sits_beside_an_odb_folder(tmp_path: Path):
     pytest.importorskip("PySide6")
-    from pcb_simulator.app import project_file_for
+    from pcb_simulator.window.project_paths import project_file_for
     from pcb_simulator.project import board_path_for, save_project, Project
 
     folder = tmp_path / "job"

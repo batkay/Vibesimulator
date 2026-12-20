@@ -17,7 +17,15 @@ from .tdr import tdr_impedance
 from .z_parameters import z_matrix
 
 
-def write_csv(path: str | Path, ntwk, port_names: list[str], pairs: list[dict] | None = None, excitations: list[dict] | None = None) -> None:
+def write_csv(
+    path: str | Path,
+    ntwk,
+    port_names: list[str],
+    pairs: list[dict] | None = None,
+    excitations: list[dict] | None = None,
+    tdr_ntwk=None,
+) -> None:
+    """``tdr_ntwk`` is the undamped network for the TDR block when the run saved one."""
     path = Path(path)
     freq = np.asarray(ntwk.f, dtype=float)
     s = np.asarray(ntwk.s)
@@ -40,7 +48,7 @@ def write_csv(path: str | Path, ntwk, port_names: list[str], pairs: list[dict] |
     for pair in pairs:
         header += [f"Sdd_{pair['name']}_real", f"Sdd_{pair['name']}_imag", f"Scc_{pair['name']}_real", f"Scc_{pair['name']}_imag"]
         note += [f"Sdd {pair['name']}", f"Sdd {pair['name']}", f"Scc {pair['name']}", f"Scc {pair['name']}"]
-    tdrs = [tdr_impedance(ntwk, index) for index in range(n)]
+    tdrs = [tdr_impedance(ntwk if tdr_ntwk is None else tdr_ntwk, index) for index in range(n)]
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["frequency"])

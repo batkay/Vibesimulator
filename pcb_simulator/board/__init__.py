@@ -10,6 +10,7 @@ from .board import (
     assign_stackup_z,
     default_reference_net,
 )
+from .assumed import assumed_stackup
 from .defaults import (
     DEFAULT_BOARD_THICKNESS_MM,
     DEFAULT_COPPER_THICKNESS_MM,
@@ -18,7 +19,6 @@ from .defaults import (
     DEFAULT_GND_NETS,
     DEFAULT_LOSS_TANGENT,
     GND_NET_PREFIX,
-    assumed_stackup,
     assumed_stackup_import_warning,
     missing_dielectric_eps_warning,
 )

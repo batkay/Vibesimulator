@@ -206,6 +206,19 @@ def test_capacitor_resonance_and_vrm_inductance():
     assert curve[dip_at] == pytest.approx(0.05, rel=0.25)
 
 
+def test_old_run_keys_load_into_the_dropdowns(tmp_path):
+    path = tmp_path / "board.pcbsim.json"
+    old = {"version": 1, "board": "b.kicad_pcb", "ports": [], "stop": "crossing", "tail_fit": True,
+           "copper_loss": False, "cells_per_feature": 3}
+    path.write_text(json.dumps(old), encoding="utf-8")
+    project = load_project(path)
+    assert project.stop == "tail"
+    assert project.cells_per_feature == 4
+    save_project(path, project)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert "tail_fit" not in saved and "copper_loss" not in saved
+
+
 def test_old_project_file_still_loads(tmp_path):
     path = tmp_path / "board.pcbsim.json"
     path.write_text(json.dumps({"version": 1, "board": "board.kicad_pcb", "ports": []}), encoding="utf-8")
@@ -216,6 +229,7 @@ def test_old_project_file_still_loads(tmp_path):
     assert project.boundary == "mur"
     assert project.stop == "crossing"
     assert project.signal_only is True
+    assert project.cells_per_feature == 2
     assert project.conductivity == 5.8e7
     assert project.pitch_mm == 0.5
     project.vrm = PdnTerminalRecord(

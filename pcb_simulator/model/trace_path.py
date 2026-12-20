@@ -1,9 +1,11 @@
-"""Approximate length along a net, and a point at a distance from a port.
+"""Centerline distance along copper for the TDR board mark and stop crossing.
 
 Zones are left out. A pour is not a trace, and its outline would measure the
-board instead of the route. The path is the copper centerline. From the port
-it follows the longest route on the net, so a second pad on that net does not
-hold the marker in a loop. The distance is geometric, so it matches the TDR
+board instead of the route. The TDR overlay and ``route_mm`` follow metal
+connected to each port sheet (any net labels). ``trace_point(board, net, …)``
+remains for the measure tool. From a port the path is the longest centerline
+branch on that metal, so a second terminal on the same net does not pin the
+marker in a small loop. The distance is geometric, so it matches the TDR
 millimeter axis only while the wave is still going out and εeff is close to
 the real velocity.
 """
@@ -12,8 +14,12 @@ from __future__ import annotations
 
 import math
 
+from shapely.geometry import Point
+
 from ..board import Board
 from ..board.geom import as_polygon
+from .copper_connect import clear_copper_connect_cache, geo_graph, layer_at_z
+from .mesh import PortBox
 
 _JOIN_MM = 0.25
 _SNAP_MM = 5.0
@@ -24,6 +30,7 @@ _cache: dict[tuple[int, str], dict | None] = {}
 
 def clear_trace_cache() -> None:
     _cache.clear()
+    clear_copper_connect_cache()
 
 
 def trace_point(
@@ -44,6 +51,89 @@ def trace_point(
     ends = _ends_for(graph, located["i"])
     goal = _far_end(ends, located)
     return _follow(graph, ends, located, goal, distance_mm)
+
+
+def route_length_at(
+    board: Board,
+    layer: str,
+    origin: tuple[float, float],
+) -> float | None:
+    """Longest centerline route on the metal connected to ``origin``, any net."""
+    graph = geo_graph(board, layer, origin)
+    if graph is None:
+        return None
+    located = _locate(graph, origin)
+    if located is None:
+        return None
+    ends = _ends_for(graph, located["i"])
+    goal = _far_end(ends, located)
+    length = _distance_to(ends, goal, located)
+    if length <= 1e-6:
+        return None
+    return float(length)
+
+
+def trace_point_at(
+    board: Board,
+    layer: str,
+    origin: tuple[float, float],
+    distance_mm: float,
+) -> tuple[tuple[float, float], bool] | None:
+    graph = geo_graph(board, layer, origin)
+    if graph is None:
+        return None
+    located = _locate(graph, origin)
+    if located is None:
+        return None
+    if distance_mm <= 1e-6:
+        return located["point"], False
+    ends = _ends_for(graph, located["i"])
+    goal = _far_end(ends, located)
+    return _follow(graph, ends, located, goal, distance_mm)
+
+
+def _port_origin(port: PortBox) -> tuple[float, float]:
+    return ((port.start[0] + port.stop[0]) / 2, (port.start[1] + port.stop[1]) / 2)
+
+
+def _port_layer(board: Board, port: PortBox) -> str | None:
+    origin = _port_origin(port)
+    point = Point(origin)
+    feature = ""
+    zone = ""
+    for poly in board.copper:
+        geom = as_polygon(poly.points, poly.holes)
+        if geom is None or geom.is_empty or not geom.covers(point):
+            continue
+        if poly.kind == "zone":
+            zone = zone or poly.layer
+        else:
+            feature = feature or poly.layer
+    if feature:
+        return feature
+    if zone:
+        return zone
+    z_mid = (port.start[2] + port.stop[2]) / 2
+    return layer_at_z(board, z_mid)
+
+
+def route_length_for_port(board: Board, port: PortBox) -> float | None:
+    """Longest centerline on the metal touched by the port sheet."""
+    layer = _port_layer(board, port)
+    if not layer:
+        return None
+    return route_length_at(board, layer, _port_origin(port))
+
+
+def trace_point_for_port(
+    board: Board,
+    port: PortBox,
+    distance_mm: float,
+) -> tuple[tuple[float, float], bool] | None:
+    layer = _port_layer(board, port)
+    if not layer:
+        return None
+    return trace_point_at(board, layer, _port_origin(port), distance_mm)
 
 
 def route_length(board: Board, net: str, origin: tuple[float, float]) -> float | None:

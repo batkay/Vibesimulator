@@ -58,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
                 threads=request["threads"],
                 progress=_emit,
                 stop=str(request.get("stop") or "energy"),
+                conductivity=float(request.get("conductivity") or 5.8e7),
             )
         job_dir = Path(request["job_dir"])
         if job_dir.exists():

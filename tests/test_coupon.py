@@ -33,6 +33,24 @@ def test_coupon_ports_and_mesh_stay_under_the_gate(tmp_path: Path):
     assert job["materials"]
     assert all(material["kappa"] == 0.0 for material in job["materials"])
     assert any(material.get("debye") for material in job["materials"])
+    assert all("thickness_m" in item for item in job["metals"])
+
+
+def test_coupon_copper_is_lossy_foil(tmp_path: Path):
+    board = load_kicad_pcb(write(tmp_path / "microstrip_50ohm.kicad_pcb"))
+    ports = []
+    for pad in board.pads:
+        ports.append(vertical_port_on_pad(board, pad, "GND", ports))
+    job, _mesh, _warnings = prepare(
+        board,
+        CropSettings(mode="outline", reference_net="GND"),
+        ports,
+        MeshSettings(f_max_hz=5e9, cells_per_feature=2),
+        conductivity=4.0e7,
+    )
+    assert job["conductivity"] == 4.0e7
+    foil_m = {layer.thickness_mm * 1e-3 for layer in board.stackup if layer.kind == "copper"}
+    assert {item["thickness_m"] for item in job["metals"]} <= foil_m
 
 
 def test_prepare_worker_writes_the_job_outside_the_gui(tmp_path: Path):
@@ -59,14 +77,30 @@ def test_prepare_worker_writes_the_job_outside_the_gui(tmp_path: Path):
                 "end_criteria": 1e-4,
                 "nr_ts": 1_000_000,
                 "threads": 0,
+                "stop": "tail",
+                "conductivity": 5.8e7,
                 "job_dir": str(job_dir),
             }
         )
     )
     assert main([str(request)]) == 0
     assert (job_dir / "job.json").is_file()
+    import json
+
+    written = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
+    assert written["conductivity"] == 5.8e7
+    assert written["stop"] == "tail"
     loaded = pickle.loads((job_dir / "prep.pkl").read_bytes())
     assert loaded["mesh"].cell_count < 500_000
+
+
+def test_solver_env_finds_the_package_from_another_folder(tmp_path: Path):
+    from pcb_simulator.window.solver_process import _child_env
+
+    env = _child_env().toStringList()
+    child = dict(item.split("=", 1) for item in env if "=" in item)
+    script = "import pcb_simulator.sim.prepare_worker, pcb_simulator.sim.worker"
+    subprocess.check_call([sys.executable, "-c", script], cwd=tmp_path, env=child)
 
 
 def test_worker_module_does_not_import_the_gui():
@@ -113,8 +147,8 @@ def test_prepare_reports_each_stage(tmp_path: Path):
 def test_auto_threads_is_a_real_core_count():
     import os
 
-    from pcb_simulator.sim.worker import _thread_count
+    from pcb_simulator.sim.threads import thread_count
 
-    assert _thread_count(0) == (os.cpu_count() or 1)
-    assert _thread_count(None) == (os.cpu_count() or 1)
-    assert _thread_count(4) == 4
+    assert thread_count(0) == (os.cpu_count() or 1)
+    assert thread_count(None) == (os.cpu_count() or 1)
+    assert thread_count(4) == 4

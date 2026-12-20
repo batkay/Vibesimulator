@@ -15,11 +15,9 @@ from shapely.geometry import Point
 from shapely.ops import unary_union
 
 from ..board import Board, CopperPoly, Layer, Pad, StackLayer, Via, assign_stackup_z
-from ..board.defaults import (
-    DEFAULT_BOARD_THICKNESS_MM,
-    assumed_stackup,
-    assumed_stackup_import_warning,
-)
+from ..board.assumed import assumed_stackup
+from ..board.defaults import DEFAULT_BOARD_THICKNESS_MM, assumed_stackup_import_warning
+from .common import add_zone, copper_layer, dielectric_layer, trace_copper
 from ..board.geom import (
     arc_points_center,
     arc_points_three,
@@ -62,7 +60,7 @@ def parse_kicad_pcb(text: str, name: str = "") -> Board:
     board.layers = _layers(tree)
     copper_names = [layer.name for layer in board.layers if _is_copper_layer(layer)]
     board.thickness_mm = _general_thickness(tree) or DEFAULT_BOARD_THICKNESS_MM
-    board.stackup, board.assumed_stackup = _stackup(tree, copper_names, board.thickness_mm)
+    board.stackup, board.assumed_stackup = _stackup(tree, copper_names, board.thickness_mm, board.warnings)
     if board.assumed_stackup:
         board.warnings.append(assumed_stackup_import_warning(board.thickness_mm))
     assign_stackup_z(board.stackup)
@@ -165,7 +163,12 @@ def _stack_kind(name: str, type_name: str) -> str:
     return "other"
 
 
-def _stackup(tree, copper_names: list[str], thickness: float) -> tuple[list[StackLayer], bool]:
+def _value(node, name: str):
+    found = _find(node, name)
+    return found[1] if found is not None and len(found) > 1 else None
+
+
+def _stackup(tree, copper_names: list[str], thickness: float, warnings: list[str]) -> tuple[list[StackLayer], bool]:
     setup = _find(tree, "setup")
     stack = _find(setup, "stackup") if setup is not None else None
     layers: list[StackLayer] = []
@@ -174,20 +177,30 @@ def _stackup(tree, copper_names: list[str], thickness: float) -> tuple[list[Stac
             if len(child) < 2:
                 continue
             name = str(child[1])
-            type_node = _find(child, "type")
-            type_name = str(type_node[1]) if type_node is not None and len(type_node) > 1 else ""
-            thick = _find(child, "thickness")
-            material = _find(child, "material")
-            eps = _find(child, "epsilon_r")
-            loss = _find(child, "loss_tangent")
+            type_name = str(_value(child, "type") or "")
+            kind = _stack_kind(name, type_name)
+            thick = _value(child, "thickness")
+            thick_mm = _num(thick) if thick is not None else 0.0
+            if kind == "copper":
+                layers.append(copper_layer(name, thick_mm))
+                continue
+            material = _value(child, "material")
+            eps = _value(child, "epsilon_r")
+            loss = _value(child, "loss_tangent")
+            eps_r = _num(eps) if eps is not None else None
+            loss_tangent = _num(loss) if loss is not None else None
+            material_name = str(material) if material is not None else None
+            if kind == "dielectric":
+                layers.append(dielectric_layer(name, thick_mm, eps_r, loss_tangent, warnings, material_name))
+                continue
             layers.append(
                 StackLayer(
                     name=name,
-                    kind=_stack_kind(name, type_name),
-                    thickness_mm=_num(thick[1]) if thick is not None and len(thick) > 1 else 0.0,
-                    material=str(material[1]) if material is not None and len(material) > 1 else None,
-                    eps_r=_num(eps[1]) if eps is not None and len(eps) > 1 else None,
-                    loss_tangent=_num(loss[1]) if loss is not None and len(loss) > 1 else None,
+                    kind=kind,
+                    thickness_mm=thick_mm,
+                    material=material_name,
+                    eps_r=eps_r,
+                    loss_tangent=loss_tangent,
                 )
             )
     if any(layer.kind == "copper" for layer in layers):
@@ -236,19 +249,9 @@ def _add_segment(board: Board, node, xy_fn, nets: _Nets | None = None, width_sca
     a = xy_fn(start)
     b = xy_fn(end)
     w = _num(width[1], 0.0) * width_scale if width is not None and len(width) > 1 else 0.0
-    poly = buffer_centerline([a, b], w)
-    if not poly:
-        return
-    board.copper.append(
-        CopperPoly(
-            points=poly,
-            layer=str(layer[1]),
-            net=nets.resolve(_find(node, "net")),
-            kind="trace",
-            feature_mm=w,
-            source="segment",
-        )
-    )
+    trace = trace_copper([a, b], w, str(layer[1]), nets.resolve(_find(node, "net")), "segment")
+    if trace is not None:
+        board.copper.append(trace)
 
 
 def _add_arc_track(board: Board, node, xy_fn, nets: _Nets | None = None):
@@ -269,19 +272,9 @@ def _add_arc_track(board: Board, node, xy_fn, nets: _Nets | None = None):
         # Track arcs in current files use start/mid/end. Angle form: start is the center.
         pts = arc_points_center(start, end, _num(angle[1], 0.0) if angle is not None else 0.0)
     w = _num(width[1], 0.0) if width is not None and len(width) > 1 else 0.0
-    poly = buffer_centerline(pts, w)
-    if not poly:
-        return
-    board.copper.append(
-        CopperPoly(
-            points=poly,
-            layer=str(layer[1]),
-            net=nets.resolve(_find(node, "net")),
-            kind="trace",
-            feature_mm=w,
-            source="arc",
-        )
-    )
+    trace = trace_copper(pts, w, str(layer[1]), nets.resolve(_find(node, "net")), "arc")
+    if trace is not None:
+        board.copper.append(trace)
 
 
 def _span_layers(start: str, end: str, copper_names: list[str]) -> list[str]:
@@ -363,21 +356,7 @@ def _add_zone(board: Board, node, nets: _Nets | None = None, transform=None):
         fill_layer = str(fill_layer_node[1]) if fill_layer_node is not None and len(fill_layer_node) > 1 else layer
         if transform is not None:
             rings = [[transform(x, y) for x, y in ring] for ring in rings]
-        outer, holes = rings[0], rings[1:]
-        poly = as_polygon(outer, holes)
-        if poly is None:
-            board.warnings.append(f"Skipped an invalid zone fill on {fill_layer} net {net}.")
-            continue
-        board.copper.append(
-            CopperPoly(
-                points=[(float(x), float(y)) for x, y in list(poly.exterior.coords)[:-1]],
-                holes=[[(float(x), float(y)) for x, y in list(ring.coords)[:-1]] for ring in poly.interiors],
-                layer=fill_layer,
-                net=net,
-                kind="zone",
-                source="zone",
-            )
-        )
+        add_zone(board, rings[0], rings[1:], fill_layer, net, "zone")
 
 
 def _expand_pad_layers(raw: list[str], copper_names: list[str]) -> list[str]:
