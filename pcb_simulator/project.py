@@ -17,7 +17,6 @@ from pathlib import Path
 from .board import StackLayer
 from .model.crop import CropSettings
 from .model.mesh import MeshSettings, PortBox
-from .sim.stop import STOP_MODES
 
 
 @dataclass
@@ -93,8 +92,8 @@ class Project:
     # Missing keys in an older project file load as these. The S-parameter run
     # uses them. The PDN field run keeps PML, the energy limit, and the typed cap.
     boundary: str = "mur"
-    # Stop dropdown, most to least accurate: energy, tail, crossing.
-    stop: str = "crossing"
+    # S-parameter runs always stop on convergence, or earlier when the tail fit agrees.
+    stop: str = "converged"
     signal_only: bool = True
     stackup: list[dict] | None = None
     vrm: PdnTerminalRecord | None = None
@@ -322,10 +321,8 @@ def copper_mesh_step(value) -> int:
 
 
 def _stop_from(data: dict) -> str:
-    """An older file stored Extrapolate tail as its own ``tail_fit`` key."""
-    if data.get("tail_fit"):
-        return "tail"
-    return _choice(data.get("stop", "crossing"), STOP_MODES, "crossing")
+    """Older Stop choices all load as the automatic S-parameter stop."""
+    return "converged"
 
 
 def suggest_power_net(names: list[str]) -> str:

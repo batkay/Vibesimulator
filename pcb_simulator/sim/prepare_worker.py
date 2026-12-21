@@ -53,11 +53,10 @@ def main(argv: list[str] | None = None) -> int:
                 request["ports"],
                 request["mesh_settings"],
                 n_freq=int(request["n_freq"]),
-                end_criteria=float(request["end_criteria"]),
                 nr_ts=int(request["nr_ts"]),
                 threads=request["threads"],
                 progress=_emit,
-                stop=str(request.get("stop") or "energy"),
+                stop=str(request.get("stop") or "converged"),
                 conductivity=float(request.get("conductivity") or 5.8e7),
             )
         job_dir = Path(request["job_dir"])

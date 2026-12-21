@@ -1,10 +1,11 @@
-"""What ``sim/excitation.py`` calls when the job has ``stop`` ``tail``.
+"""What ``sim/excitation.py`` calls for the tail fit on an S-parameter run.
 
 ``begin`` starts a ``TailWatch`` on one excitation before ``fdtd.Run``.
 ``finish`` stops it, removes ``ABORT``, and writes the extended probes. It
 returns the folder ``CalcPort`` should read and whether the record counts as
-finished. An excitation that ended on its own is extended only when one last
-check agrees. Without agreement it keeps the recorded samples.
+finished. Convergence is preferred: a record that already settled keeps its
+samples, even if the tail fits also agreed. One that ended without settling
+is extended only when the fits agree; otherwise it keeps the recorded samples.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..sim.source import source_hz
 from .early_stop import COVERAGE, ProbeSet, TailWatch, describe, extend
 
 
@@ -29,7 +31,8 @@ def probe_set(ports) -> ProbeSet:
 
 
 def begin(job: dict, sim_path: Path, ports, freq: np.ndarray, z0: np.ndarray, excite: int) -> TailWatch | None:
-    if job.get("stop") != "tail":
+    """Watch an S-parameter excitation. The PDN field job stops on energy and is left alone."""
+    if job.get("stop") == "energy":
         return None
     watch = TailWatch(
         Path(sim_path),
@@ -37,7 +40,7 @@ def begin(job: dict, sim_path: Path, ports, freq: np.ndarray, z0: np.ndarray, ex
         np.asarray(freq, dtype=float),
         np.asarray(z0, dtype=float),
         int(excite),
-        float(job["f_max_hz"]),
+        source_hz(job),
         log=_log,
     )
     watch.start()
@@ -50,6 +53,8 @@ def finish(watch: TailWatch | None, sim_path: Path, completed: bool | None) -> t
         return sim_path, completed
     watch.stop()
     (sim_path / "ABORT").unlink(missing_ok=True)
+    if completed is True:
+        return sim_path, True
     found = watch.result
     if found is None:
         try:

@@ -38,32 +38,8 @@ class TailModel:
         """Largest pole magnitude, below 1 for a decaying model."""
         return float(np.max(np.abs(self.poles))) if self.poles.size else 0.0
 
-    def slowest_samples(self, at: int, share: float = 0.01) -> float:
-        """1/e decay, in samples, of the slowest pole that still carries ``share`` of the envelope at ``at``."""
-        if self.poles.size == 0:
-            return 0.0
-        mags = np.abs(self.poles)
-        parts = np.abs(self.amps) * mags**at
-        total = float(np.sum(parts))
-        if total <= 0:
-            return 0.0
-        live = mags[parts >= share * total]
-        r = float(np.max(live)) if live.size else 0.0
-        return -1.0 / math.log(r) if 0 < r < 1 else 0.0
 
-
-def fit_tail(values: np.ndarray, max_order: int = MAX_ORDER, stride: int = 1) -> TailModel | None:
-    """Fit every ``stride``-th sample. The model still counts in the original samples.
-
-    ``stride`` must keep the decimated rate above twice the highest frequency in
-    the tail, or a pole folds onto a wrong frequency.
-    """
-    stride = max(1, int(stride))
-    if stride > 1:
-        model = fit_tail(np.asarray(values, dtype=float)[::stride], max_order)
-        if model is None or model.poles.size == 0:
-            return model
-        return TailModel(np.exp(np.log(model.poles.astype(complex)) / stride), model.amps)
+def fit_tail(values: np.ndarray, max_order: int = MAX_ORDER) -> TailModel | None:
     y = np.asarray(values, dtype=float)
     n = y.size
     if n < 8 or not np.all(np.isfinite(y)):

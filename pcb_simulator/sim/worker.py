@@ -9,9 +9,9 @@ Progress lines are ``PCB_SIM`` plus a JSON object. Results land in
 geometry or solver error.
 
 Where each part lives:
-``build/`` the openEMS model, ``stop/`` the Stop dropdown and whether a run
-finished, ``dielectric/`` the tanδ fit, ``excitation.py`` one port's run,
-``results_file.py`` the output file, ``pcb_simulator/extrapolate`` Stop Tail fit.
+``build/`` the openEMS model, ``stop/`` when a run finishes, ``dielectric/``
+the tanδ fit, ``excitation.py`` one port's run, ``results_file.py`` the
+output file, ``pcb_simulator/extrapolate`` the automatic tail fit.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from .events import emit
 from .excitation import run_excitation
 from .job import load_job
 from .results_file import frequencies, overall_decayed, save_results
-from .stop import apply_stop
+from .source import pulse_s, source_hz
 from .threads import thread_count
 
 
@@ -36,7 +36,13 @@ def run_directory(directory: Path) -> int:
     if not job_path.is_file():
         emit({"event": "error", "message": f"No job.json in {directory}"})
         return 3
-    job = apply_stop(load_job(job_path))
+    job = load_job(job_path)
+    if source_hz(job) > float(job["f_max_hz"]) * (1 + 1e-9):
+        print(
+            f"Source bandwidth {source_hz(job) / 1e6:.4g} MHz, wider than f max, so the pulse ends after "
+            f"{pulse_s(job) * 1e9:.3g} ns. S is still plotted up to f max.",
+            flush=True,
+        )
     try:
         import CSXCAD  # noqa: F401
         import openEMS  # noqa: F401

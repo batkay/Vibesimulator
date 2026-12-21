@@ -15,8 +15,7 @@ from .build import build
 from .build.grid import cell_counts, min_cell_mm
 from .events import emit
 from .operator_watch import operator_watch
-from .stop import completed, energy_left, stopped_before_cap
-from .stop.crossing import round_trip_s
+from .stop import converge, round_trip_s, stopped_before_cap
 from .stop.damping import damp
 from .stop.damping import describe as describe_damping
 
@@ -66,14 +65,24 @@ def run_excitation(directory: Path, job: dict, k: int, freq: np.ndarray, z0: np.
         "index": k,
         "count": n_ports,
     }
+    probes = tail_hook.probe_set(ports)
+    settle = converge.begin(job, sim_path, probes, freq, z0, k)
     tail = tail_hook.begin(job, sim_path, ports, freq, z0, k)
-    with operator_watch(fields, sim_path):
-        try:
-            fdtd.Run(str(sim_path), verbose=1, numThreads=threads, dump_statistics=True)
-        except TypeError:
-            fdtd.Run(str(sim_path))
-    flag = completed(stopped_before_cap(sim_path, int(job["nr_ts"])), job, energy_left(sim_path))
+    try:
+        with operator_watch(fields, sim_path):
+            try:
+                fdtd.Run(str(sim_path), verbose=1, numThreads=threads, dump_statistics=True)
+            except TypeError:
+                fdtd.Run(str(sim_path))
+    except BaseException:
+        for watch in (settle, tail):
+            if watch is not None:
+                watch.stop()
+        raise
+    flag = converge.finish(settle, stopped_before_cap(sim_path, int(job["nr_ts"])))
     probe_path, flag = tail_hook.finish(tail, sim_path, flag)
+    if flag is not True:
+        converge.report_unsettled(settle)
     try:
         for index, port in enumerate(ports):
             port.CalcPort(str(probe_path), freq, ref_impedance=z0[index])
@@ -81,7 +90,7 @@ def run_excitation(directory: Path, job: dict, k: int, freq: np.ndarray, z0: np.
         time_s, voltage, current = port_waveforms(ports, k)
         damped = None
         if flag is not True:
-            damped = damp(probe_path, tail_hook.probe_set(ports), freq, z0, k, round_trip_s(job))
+            damped = damp(probe_path, probes, freq, z0, k, round_trip_s(job))
     except Exception as exc:
         raise RuntimeError(f"Post-processing excitation {k + 1} failed: {exc}") from exc
     if damped is None:

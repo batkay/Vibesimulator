@@ -258,8 +258,8 @@ def test_window_loads_coupon_and_takes_ports(qapp, tmp_path: Path):
         },
         eps_eff=3.4,
     )
-    assert "did not decay" in window.results.decay_notice
-    assert "did not decay" not in window.results.banner.text()
+    assert "did not converge" in window.results.decay_notice
+    assert "did not converge" not in window.results.banner.text()
     labels = [window.results.port.itemText(i) for i in range(window.results.port.count())]
     assert any(label.startswith("D1") for label in labels)
     for index in range(window.results.port.count()):
@@ -370,26 +370,22 @@ def test_run_tab_speed_controls_follow_the_project(qapp):
     qapp.processEvents()
     run = _shelf_page(window, "Run")
     assert run.isAncestorOf(window.boundary)
-    assert run.isAncestorOf(window.stop_mode)
     assert run.isAncestorOf(window.signal_only)
+    assert not hasattr(window, "stop_mode")
     shelf = window._shelf
     shelf.setCurrentIndex(next(i for i in range(shelf.count()) if shelf.tabText(i) == "Run"))
     qapp.processEvents()
-    for control in (window.boundary, window.stop_mode, window.signal_only):
+    for control in (window.boundary, window.signal_only):
         assert control.isVisible()
         assert control.width() >= control.minimumSizeHint().width() > 0
     assert window.boundary.currentData() == "mur"
-    stops = [window.stop_mode.itemData(i) for i in range(window.stop_mode.count())]
-    assert stops == ["energy", "tail", "crossing"]
-    assert window.stop_mode.currentData() == "crossing"
     assert window.signal_only.isChecked()
     assert window.signal_only.text() == "Port nets"
     window.boundary.setCurrentIndex(window.boundary.findData("pml"))
-    window.stop_mode.setCurrentIndex(window.stop_mode.findData("tail"))
     window.signal_only.setChecked(False)
     qapp.processEvents()
     assert window.project.boundary == "pml"
-    assert window.project.stop == "tail"
+    assert window.project.stop == "converged"
     assert window.project.signal_only is False
     assert window._shelf._scroll.horizontalScrollBar().maximum() == 0
     window.close()
@@ -1182,9 +1178,9 @@ def test_opening_an_undecayed_run_writes_the_solver_log(qapp, tmp_path: Path, mo
     window.open_board(board)
     qapp.processEvents()
     assert window.results.decay_notice
-    assert "did not decay" not in window.results.banner.text()
+    assert "did not converge" not in window.results.banner.text()
     assert shown == []
-    assert "did not decay" in window.log.toPlainText()
+    assert "did not converge" in window.log.toPlainText()
     assert "unfinished" in window.log.toPlainText()
     window.results.clear()
     assert window.results.decay_notice == ""
@@ -1211,7 +1207,7 @@ def test_a_non_passive_result_is_named_in_the_solver_log(qapp, tmp_path: Path, m
     window.open_board(board)
     qapp.processEvents()
     notice = window.results.decay_notice
-    assert "did not decay" not in notice
+    assert "did not converge" not in notice
     assert "50–60 MHz" in notice
     assert "Re Z11 is negative by more than 5%" in window.log.toPlainText()
     window.close()
