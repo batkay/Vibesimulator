@@ -77,7 +77,7 @@ def test_prepare_worker_writes_the_job_outside_the_gui(tmp_path: Path):
                 "end_criteria": 1e-4,
                 "nr_ts": 1_000_000,
                 "threads": 0,
-                "stop": "tail",
+                "stop": "converged",
                 "conductivity": 5.8e7,
                 "job_dir": str(job_dir),
             }
@@ -89,7 +89,7 @@ def test_prepare_worker_writes_the_job_outside_the_gui(tmp_path: Path):
 
     written = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
     assert written["conductivity"] == 5.8e7
-    assert written["stop"] == "tail"
+    assert written["stop"] == "converged"
     loaded = pickle.loads((job_dir / "prep.pkl").read_bytes())
     assert loaded["mesh"].cell_count < 500_000
 

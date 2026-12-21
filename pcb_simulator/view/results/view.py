@@ -21,7 +21,7 @@ from .z_page import ZPageMixin
 
 
 DECAY_NOTICE = (
-    "The field did not decay to the energy limit. "
+    "S did not converge before Max timesteps. The lines above name the band that was still moving. "
     "The late part of the TDR is unfinished, so the plot ends once the trace is past."
 )
 

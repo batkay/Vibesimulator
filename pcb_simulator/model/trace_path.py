@@ -1,4 +1,4 @@
-"""Centerline distance along copper for the TDR board mark and stop crossing.
+"""Centerline distance along copper for the TDR board mark and the round trip in ``sim/stop/crossing.py``.
 
 Zones are left out. A pour is not a trace, and its outline would measure the
 board instead of the route. The TDR overlay and ``route_mm`` follow metal

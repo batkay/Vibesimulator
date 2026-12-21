@@ -6,6 +6,7 @@ recorded tail and continues them. ``early_stop`` watches a running
 excitation, stops openEMS once two fits on different stretches of the tail
 predict the same S column, and writes extended probe files for ``CalcPort``.
 
-Enabled per project with ``stop`` ``tail`` (Run tab, Stop: Tail fit). With
-any other stop, nothing in this package runs.
+Every S-parameter run uses this after the convergence check. A record that
+has already settled is kept. Otherwise, once two fits agree, the run stops
+and the record is continued. The PDN field job does not use this package.
 """

@@ -6,6 +6,7 @@ from ...board import Board
 from ...model.crop import CropSettings, crop_board, region_ring
 from ...model.mesh import Mesh, MeshSettings, PortBox, build_mesh
 from ...model.ports import port_inside_region
+from ..stop import ENERGY_FLOOR
 from .copper import tag_copper
 from .payload import job_dict, reject_collapsed, report_cells
 from .port_trim import layer_copper, trim_to_gap
@@ -17,11 +18,11 @@ def prepare(
     ports: list[PortBox],
     mesh_settings: MeshSettings,
     n_freq: int = 401,
-    end_criteria: float = 1e-4,
+    end_criteria: float = ENERGY_FLOOR,
     nr_ts: int = 1_000_000,
     threads: int | None = None,
     progress=None,
-    stop: str = "energy",
+    stop: str = "converged",
     conductivity: float = 5.8e7,
 ) -> tuple[dict, Mesh, list[str]]:
     warnings: list[str] = []

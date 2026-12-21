@@ -336,7 +336,7 @@ def test_project_port_nets_follow_the_ports_until_a_net_is_checked():
     assert crop.selected_nets == ["SIG"]
     assert crop.signal_only is True
     assert project.boundary == "mur"
-    assert project.stop == "crossing"
+    assert project.stop == "converged"
     assert project.mesh_settings().boundary == "mur"
     project.selected_nets = ["OTHER"]
     assert project.crop_settings().selected_nets == ["OTHER"]
@@ -346,42 +346,12 @@ def test_project_port_nets_follow_the_ports_until_a_net_is_checked():
     assert project.crop_settings().signal_only is False
 
 
-def test_crossing_stop_covers_two_passes_and_the_source_pulse(capsys):
+def test_signal_job_stops_on_convergence_with_a_short_source():
     import math
 
     from pcb_simulator.sim.job import prepare
-    from pcb_simulator.sim.stop import apply_stop, crossing_steps
-
-    job = {
-        "stop": "crossing",
-        "nr_ts": 1_000_000,
-        "f_max_hz": 5e9,
-        "materials": [{"eps_r": 4.0, "eps_inf": 3.8}],
-        "mesh": {"x": [0.0, 0.2, 10.0], "y": [0.0, 0.2, 10.0], "z": [0.0, 0.2, 1.0]},
-    }
-    dx = 0.2e-3
-    span = 10e-3
-    c = 299_792_458.0
-    dt = 0.99 / (c * math.sqrt(3.0 / dx / dx))
-    travel = 2.0 * span / (c / math.sqrt(4.0))
-    pulse = 9.0 / (math.pi * 5e9)
-    expected = max(1, math.ceil((travel + pulse) / dt))
-    assert crossing_steps(job) == expected
-    assert expected < 20_000
-    stepped = apply_stop(job)
-    assert job["nr_ts"] == 1_000_000
-    assert stepped["nr_ts"] == expected
-    text = capsys.readouterr().out
-    assert "PCB_SIM" not in text
-    assert f"{expected:,}" in text
-
-    capped = apply_stop({**job, "nr_ts": 50})
-    assert capped["nr_ts"] == 50
-    assert "PCB_SIM" not in capsys.readouterr().out
-
-    assert apply_stop({**job, "stop": "energy", "nr_ts": 12345})["nr_ts"] == 12345
-    assert capsys.readouterr().out == ""
-    assert apply_stop({"stop": "crossing", "nr_ts": 1000})["nr_ts"] == 1000
+    from pcb_simulator.sim.source import pulse_s, source_hz
+    from pcb_simulator.sim.stop import ENERGY_FLOOR, round_trip_s
 
     board = _board()
     port = PortBox("P1", 50, "z", (2.2, 2.9, 0.0), (2.2, 3.1, 0.2), net="SIG", reference_net="GND")
@@ -389,78 +359,23 @@ def test_crossing_stop_covers_two_passes_and_the_source_pulse(capsys):
         board,
         CropSettings(mode="outline", reference_net="GND"),
         [port],
-        MeshSettings(boundary="mur"),
+        MeshSettings(f_max_hz=100e6, boundary="mur"),
         nr_ts=1_000_000,
-        stop="crossing",
     )
+    assert written["stop"] == "converged"
     assert written["nr_ts"] == 1_000_000
-    assert written["stop"] == "crossing"
-    assert written["boundary"] == "mur"
-    live = apply_stop(written)
-    assert written["nr_ts"] == 1_000_000
-    assert live["nr_ts"] < 1_000_000
-    assert live["nr_ts"] == crossing_steps(written)
+    assert written["end_criteria"] == ENERGY_FLOOR
+    assert written["source_hz"] == 500e6
+    assert source_hz(written) == 500e6
+    assert pulse_s(written) == 9.0 / (math.pi * 500e6)
     assert written["route_mm"] < 5
-    assert live["stop_kind"] == "trace"
+    longer = {**written, "route_mm": 2 * written["route_mm"]}
+    assert round_trip_s(longer) == pytest.approx(2 * round_trip_s(written))
 
 
-def test_trace_stop_waits_for_the_open_to_rise():
-    import math
+def test_round_trip_falls_back_to_the_mesh_span():
+    from pcb_simulator.sim.stop import round_trip_s
 
-    from pcb_simulator.sim.stop import crossing_steps
-
-    job = {
-        "stop": "crossing",
-        "nr_ts": 1_000_000,
-        "f_max_hz": 80e9,
-        "materials": [{"eps_r": 4.5}],
-        "mesh": {"x": [0.0, 0.2, 10.0], "y": [0.0, 0.2, 10.0], "z": [0.0, 0.05, 1.0]},
-        "route_mm": 48.0,
-    }
-    dx = 0.2e-3
-    dz = 0.05e-3
-    c = 299_792_458.0
-    dt = 0.99 / (c * math.sqrt(2.0 / dx / dx + 1.0 / dz / dz))
-    travel = 2.0 * 0.048 / (c / math.sqrt(4.5))
-    pulse = 9.0 / (math.pi * 80e9)
-    settle = 0.15 * travel + 2.0 / 80e9
-    expected = max(1, math.ceil((travel + pulse + settle) / dt))
-    assert crossing_steps(job) == expected
-    short = {**job, "route_mm": 5.0}
-    assert crossing_steps(job) > 4 * crossing_steps(short)
-    slower = {**job, "f_max_hz": 5e9}
-    assert crossing_steps(slower) > expected
-
-
-def test_trace_round_trip_counts_as_finished_only_once_settled(tmp_path):
-    from pcb_simulator.sim.stop import apply_stop, crossing_steps
-    from pcb_simulator.sim.stop import completed as _completed
-    from pcb_simulator.sim.stop import energy_left as _energy_left
-
-    job = {
-        "stop": "crossing",
-        "nr_ts": 1_000_000,
-        "f_max_hz": 5e9,
-        "materials": [{"eps_r": 4.0}],
-        "mesh": {"x": [0.0, 0.2, 10.0], "y": [0.0, 0.2, 10.0], "z": [0.0, 0.2, 1.0]},
-        "route_mm": 2.0,
-    }
-    stepped = apply_stop(job)
-    assert job["nr_ts"] == 1_000_000
-    assert stepped["nr_ts"] == crossing_steps(job)
-    assert stepped["stop_kind"] == "trace"
-    assert _completed(False, stepped, 1e-4) is True
-    assert _completed(False, stepped, 0.3) is False
-    assert _completed(False, stepped, None) is False
-    assert _completed(True, stepped) is True
-    assert _completed(False, {}, 1e-6) is False
-    assert _completed(None, stepped) is None
-
-    stats = tmp_path / "openEMS_run_stats.txt"
-    stats.write_text(
-        "%time\ttimestep\tspeed\tenergy\n1\t100\t1e7\t1e-20\n2\t200\t1e7\t2e-13\n3\t300\t1e7\t1.4e-15\n",
-        encoding="utf-8",
-    )
-    assert _energy_left(tmp_path) == pytest.approx(1.4e-15 / 2e-13)
-    (tmp_path / "openEMS_run_stats.txt").write_text("%time\ttimestep\tspeed\tenergy\n", encoding="utf-8")
-    assert _energy_left(tmp_path) is None
+    job = {"materials": [{"eps_r": 4.0}], "mesh": {"x": [0.0, 10.0], "y": [0.0, 4.0], "z": [0.0, 1.0]}}
+    assert round_trip_s(job) == 2 * 0.010 / (299_792_458.0 / 2.0)
+    assert round_trip_s({"mesh": {"x": [0.0], "y": [0.0, 1.0], "z": [0.0, 1.0]}}) is None

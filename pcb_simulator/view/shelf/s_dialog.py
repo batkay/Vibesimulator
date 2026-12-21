@@ -47,7 +47,7 @@ def _s_dialog(window) -> QDialog:
     layout.addLayout(solve)
     layout.addWidget(_fit(
         "The solver Python is on the Settings tab. openEMS is not bundled, and this app does not download it. "
-        "Boundary, Stop, and Port nets are on the Run tab."
+        "Boundary and Port nets are on the Run tab."
     ))
     layout.addWidget(window.preflight)
     preview = QPushButton("Preview mesh")

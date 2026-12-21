@@ -120,7 +120,7 @@ def describe(name: str, found: Damped, freq: np.ndarray) -> str:
     if short.size == found.sigma.size:
         text += (
             " The record is too short for that damping to hide the cut at any frequency, "
-            "so the curves can still swing. Stop Energy or Tail fit gives a longer record."
+            "so the curves can still swing. A longer record is needed before the result can be trusted."
         )
     elif short.size:
         top = float(np.asarray(freq)[short[-1]])

@@ -8,8 +8,6 @@ import pytest
 from pcb_simulator.extrapolate.early_stop import ProbeSet, TailWatch, agreement, extend, predict, pulse_end_s, read_probe
 from pcb_simulator.extrapolate import run_hook
 from pcb_simulator.extrapolate.tail_fit import continue_record, fit_tail
-from pcb_simulator.sim.stop import apply_stop
-
 FC = 100e6
 L, C, RS, R0 = 2.8e-6, 2.3e-12, 0.7, 50.0
 SAMPLE = 1.25e-9
@@ -124,8 +122,8 @@ class _Port:
     I_filenames = ["port_it_1"]
 
 
-def test_run_hook_is_off_without_the_job_key(tmp_path: Path):
-    assert run_hook.begin({"f_max_hz": FC}, tmp_path, [_Port()], np.array([13.56e6]), np.array([R0]), 0) is None
+def test_run_hook_is_off_for_the_pdn_energy_stop(tmp_path: Path):
+    assert run_hook.begin({"f_max_hz": FC, "stop": "energy"}, tmp_path, [_Port()], np.array([13.56e6]), np.array([R0]), 0) is None
     assert run_hook.finish(None, tmp_path, False) == (tmp_path, False)
 
 
@@ -133,7 +131,7 @@ def test_run_hook_keeps_the_recorded_samples_when_the_fits_never_agree(tmp_path:
     t, u, i = _coil_response(20e-9)
     _write(tmp_path / "port_ut_1", t, u)
     _write(tmp_path / "port_it_1", t, i)
-    job = {"f_max_hz": FC, "stop": "tail"}
+    job = {"f_max_hz": FC, "stop": "converged"}
     watch = run_hook.begin(job, tmp_path, [_Port()], np.linspace(FC / 40, FC, 40), np.array([R0]), 0)
     path, finished = run_hook.finish(watch, tmp_path, False)
     assert path == tmp_path
@@ -145,7 +143,7 @@ def test_run_hook_extends_a_record_that_agrees_at_its_end(tmp_path: Path):
     t, u, i = _coil_response(150e-9)
     _write(tmp_path / "port_ut_1", t, u)
     _write(tmp_path / "port_it_1", t, i)
-    job = {"f_max_hz": FC, "stop": "tail"}
+    job = {"f_max_hz": FC, "stop": "converged"}
     watch = run_hook.begin(job, tmp_path, [_Port()], np.linspace(FC / 40, FC, 40), np.array([R0]), 0)
     (tmp_path / "ABORT").write_text("x", encoding="utf-8")
     path, finished = run_hook.finish(watch, tmp_path, False)
@@ -155,7 +153,12 @@ def test_run_hook_extends_a_record_that_agrees_at_its_end(tmp_path: Path):
     assert read_probe(path / "port_ut_1")[0].size > t.size
 
 
-def test_tail_fit_leaves_the_typed_cap():
-    job = {"stop": "tail", "nr_ts": 1000, "mesh": {"x": [0, 1], "y": [0, 1], "z": [0, 1]}}
-    assert apply_stop(dict(job))["nr_ts"] == 1000
-    assert "stop_kind" not in apply_stop(dict(job))
+def test_run_hook_keeps_a_record_that_already_converged(tmp_path: Path):
+    t, u, i = _coil_response(150e-9)
+    _write(tmp_path / "port_ut_1", t, u)
+    _write(tmp_path / "port_it_1", t, i)
+    job = {"f_max_hz": FC, "stop": "converged"}
+    watch = run_hook.begin(job, tmp_path, [_Port()], np.linspace(FC / 40, FC, 40), np.array([R0]), 0)
+    watch.result = object()
+    assert run_hook.finish(watch, tmp_path, True) == (tmp_path, True)
+    assert not (tmp_path / "tail").exists()

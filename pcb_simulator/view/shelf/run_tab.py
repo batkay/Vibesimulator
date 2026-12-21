@@ -82,16 +82,15 @@ def _run_page(window) -> QWidget:
     shared.layout().addWidget(_flow_field("Energy", with_info(
         window.end_criteria,
         "Energy limit",
-        "Stop when the energy left in the volume has fallen by this factor. "
+        "The PDN field run stops when the energy left in the volume has fallen by this factor. "
         "A larger number (1e-3) stops sooner and cuts off late reflections. 1e-4 keeps the tail. "
-        "The S-parameter run and the PDN field run share this.",
+        "S-parameter runs do not use it: they stop when S has converged.",
     )))
     shared.layout().addWidget(_flow_field("Max timesteps", with_info(
         window.nr_ts,
         "Max timesteps",
         "Hard cap on steps. Lowering it does not make a step faster. "
-        "A run that hits the cap is marked as not decayed, and late reflections are missing. "
-        "Crossing can stop the S-parameter run sooner. This number stays the ceiling. "
+        "An S-parameter run that hits it before S converges, and before the tail fit agrees, is marked as not converged, and the log names the band still moving. "
         "The S-parameter run and the PDN field run share this.",
     )))
     shared.layout().addWidget(_flow_field("Threads", with_info(
@@ -106,19 +105,6 @@ def _run_page(window) -> QWidget:
         "MUR is two air cells on each side of the board. PML is eight absorber cells plus those two air cells. "
         "The S-parameter default is MUR, which shortens the air box. The PDN field run uses PML.",
     )))
-    shared.layout().addWidget(_flow_field("Stop", with_info(
-        window.stop_mode,
-        "Stop",
-        "When the S-parameter run stops, most to least accurate. "
-        "Energy runs until the energy limit, with Max timesteps as the only cap. The PDN field run uses Energy. "
-        "Tail fit fits the port voltage and current as decaying resonances on the last half and the last 80% of the record. "
-        "When both fits give the same input impedance within 1% at 98% of the frequencies, on two checks 15 s apart, "
-        "the run stops and the fit continues the record until it has died out. It helps a coil or another slow-draining structure. "
-        "Crossing stops after the wave has gone to the end of the longest trace and come back, then waits a short time so the open at that end can rise, plus the length of the source pulse. "
-        "Late reflections after that are cut off. "
-        "Every mode stays at or under Max timesteps, and the energy limit can stop a run that has already died out. "
-        "Hitting Max timesteps first is marked as not decayed.",
-    )))
     shared.layout().addWidget(_flow_item(with_info(
         window.signal_only,
         "Port nets",
@@ -130,7 +116,11 @@ def _run_page(window) -> QWidget:
     layout.addWidget(shared)
     layout.addWidget(_fit(
         "Crop and whole outline apply to both runs. Draw the rectangle on Place. "
-        "Boundary, Stop, and Port nets apply to S parameters. The PDN field run keeps PML, the energy limit, and the typed step cap. "
+        "An S-parameter run stops when every S entry has settled within 1%. "
+        "If that has not happened and two fits of the decaying tail agree within 1%, the run stops sooner and the fit continues the record. "
+        "A record that already settled is kept as simulated. "
+        "Boundary and Port nets apply to S parameters. The PDN field run keeps PML, the energy limit, and the typed step cap. "
+        "For an antenna, use Boundary PML: MUR reflects some of the radiated wave back, and S then takes longer to settle. "
         "Copper is always lossy foil at the stackup thickness and the Conductivity on the PDN window. "
         "S parameters… and PDN… open the settings for that run. Cancel is in that window and on this tab."
     ))

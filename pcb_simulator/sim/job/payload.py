@@ -10,7 +10,8 @@ from ...model.crop import region_ring
 from ...model.mesh import Mesh, MeshSettings, PortBox
 from ...model.trace_path import route_length_for_port
 from ..dielectric.djordjevic import dielectric_fields
-from ..stop import STOP_MODES
+from ..source import source_hz_for
+from ..stop import JOB_STOPS
 
 
 def report_cells(progress, mesh: Mesh) -> None:
@@ -43,17 +44,18 @@ def job_dict(
     nr_ts: int,
     threads: int | None,
     progress=None,
-    stop: str = "energy",
+    stop: str = "converged",
 ) -> dict:
     payload = {
         "f_max_hz": settings.f_max_hz,
+        "source_hz": source_hz_for(settings.f_max_hz, settings.mesh_f_hz),
         "n_freq": n_freq,
         "end_criteria": end_criteria,
         "nr_ts": nr_ts,
         "threads": threads,
         "pml": settings.pml_cells,
         "boundary": settings.boundary if settings.boundary in ("mur", "pml") else "pml",
-        "stop": stop if stop in STOP_MODES else "energy",
+        "stop": stop if stop in JOB_STOPS else "converged",
         "materials": _materials(board, cropped),
         "metals": _metals(board, cropped, progress),
         "vias": _vias(board, cropped),

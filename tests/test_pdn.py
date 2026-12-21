@@ -212,7 +212,7 @@ def test_old_run_keys_load_into_the_dropdowns(tmp_path):
            "copper_loss": False, "cells_per_feature": 3}
     path.write_text(json.dumps(old), encoding="utf-8")
     project = load_project(path)
-    assert project.stop == "tail"
+    assert project.stop == "converged"
     assert project.cells_per_feature == 4
     save_project(path, project)
     saved = json.loads(path.read_text(encoding="utf-8"))
@@ -227,7 +227,10 @@ def test_old_project_file_still_loads(tmp_path):
     assert project.loads == []
     assert project.parts == []
     assert project.boundary == "mur"
-    assert project.stop == "crossing"
+    assert project.stop == "converged"
+    for old_stop in ("energy", "crossing"):
+        path.write_text(json.dumps({"version": 1, "board": "b.kicad_pcb", "stop": old_stop}), encoding="utf-8")
+        assert load_project(path).stop == "converged"
     assert project.signal_only is True
     assert project.cells_per_feature == 2
     assert project.conductivity == 5.8e7
