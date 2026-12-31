@@ -3,8 +3,10 @@
 Desktop app for a cropped region of a board. It imports the copper, attaches lumped ports, and runs openEMS. Results are S parameters, Z parameters, and a single-ended TDR. A separate PDN button solves the DC IR drop and the AC plane impedance on a copper grid. That solve does not start openEMS. Export is Touchstone and CSV. The PDN page has its own CSV.
 
 ```
-python -m pcb_simulator
+python -m pcb_simulator_ui
 ```
+
+Clone with the engine submodule: `git clone --recurse-submodules`. Solver assumptions live in `engine/README.md`.
 
 Open the board from the app. The solver Python is a machine setting (empty uses the same interpreter). This app does not download openEMS. Restart the app after code changes. One openEMS run at a time: closing the window stops the solver. The PDN solve can run while that job is open, and it does not delete the S-parameter results.
 

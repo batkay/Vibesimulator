@@ -4,13 +4,13 @@ Desktop PCB simulator: import a board, crop it, attach lumped ports, run openEMS
 
 ## Working agreement
 
-- Keep solver assumptions in `README.md`. Update that section when one changes. Do not add other docs unless the user asks.
+- Keep solver assumptions in `engine/README.md`. Update that section when one changes. Do not add other docs unless the user asks. Engine code lives in the `engine/` submodule; change it there, then bump the pin.
 - User boards live outside this repo. Do not copy one in, do not commit one, and do not recursively list a large board directory.
 - Do not start an openEMS solve unless the user asks. Preview mesh and the fast tests are the usual checks.
 - A running solve is a separate process. Closing the app or Cancel kills it. Do not kill it from a shell unless the user asks. A job already running keeps the mesh, thread count, f max, and frequency points it started with.
-- GUI changes appear after a full quit and `python -m pcb_simulator`, run from this directory. `python -m .\pcb_simulator\` fails with a relative-module error.
-- No circular imports, including an import inside a function that reaches back into a module that imports this one. When two modules need each other, move the shared piece into a third module that both import. `tests/test_import_cycles.py` fails on any loop in `pcb_simulator/`.
-- Keep files small. One file owns one task or feature, and a feature too big for one file becomes a folder with one file per part. Aim for under about 400 lines. When a change would push a file past that, split it first rather than add to it. Files already over that, to split rather than grow: `importers/odb.py`, `view/board_view.py`, `model/mesh.py`, `importers/kicad.py`, `pdn/circuit.py`, `importers/ipc2581.py`.
+- GUI changes appear after a full quit and `python -m pcb_simulator_ui`, run from this directory. `python -m .\pcb_simulator_ui\` fails with a relative-module error.
+- No circular imports, including an import inside a function that reaches back into a module that imports this one. When two modules need each other, move the shared piece into a third module that both import. `tests/test_import_cycles.py` fails on any loop in `pcb_simulator_ui/`. The engine must not import this package.
+- Keep files small. One file owns one task or feature, and a feature too big for one file becomes a folder with one file per part. Aim for under about 400 lines. When a change would push a file past that, split it first rather than add to it. Files already over that, to split rather than grow: `view/board_view.py`.
 - The shell here is PowerShell 5.1. Chain commands with `;`. A double-quoted `py -3 -c` string treats `[...]` as a wildcard; write a temporary `.py` and delete it.
 
 ## Check your work
@@ -21,50 +21,31 @@ py -3 -m pytest tests -q --tb=line -m "not slow"
 
 The GUI tests set `QT_QPA_PLATFORM=offscreen`. There is no browser. A layout or interaction change needs the matching offscreen test exercised, then the fast suite.
 
-`tests/test_microstrip_openems.py` is the slow test. It runs openEMS on `examples/microstrip_50ohm.kicad_pcb` with `MeshSettings(f_max_hz=5e9, cells_per_feature=2, min_cell_mm=0, copper_cell_mm=0)`, which is exact feature edges. The app default is a 0.2 mm lattice. Leave that test alone unless the user asks to re-run or change it.
+The slow openEMS tests live in the engine repo. Leave them alone unless the user asks to re-run or change them.
 
 ## Where the code lives
 
 | Path | What it owns |
 | --- | --- |
-| `pcb_simulator/app.py` | `MainWindow`: `__init__`, `_build_panels`, and the list of mixins from `window/` |
-| `pcb_simulator/window/` | One mixin per window feature; `window/__init__.py` lists them. `run_settings.py` owns every Run-tab number and dropdown (build, fill from project, pull into project). Also `region.py` crop and nets, `ports.py`, `pairs.py`, `stackup.py`, `pdn_fields.py` / `pdn_clicks.py` / `pdn_run.py`, `s_run.py` the prep process, `solver_run.py` the openEMS process, `project_open.py` / `project_save.py` / `unsaved.py`, `solver_log.py`, `panes.py`. `project_paths.py` has `project_file_for` and `promote_run` |
-| `pcb_simulator/project.py` | `<folder>/<folder>.pcbsim.json`, or a `.pcbsim.json` beside the board for an older file. The folder copy of the board is `board/`. `source` is the absolute path it was imported from. A missing `source` loads as blank. Optional PDN keys: VRM, loads, parts, conductivity, plating, pitch, power net, AC layers. S-parameter speed keys, missing on an older file: `boundary` `mur`, `stop` `converged`, `signal_only` true. An older `stop` of `tail`, `energy`, or `crossing`, and an older `tail_fit` true, all load as `converged`. The S-parameter run always prefers convergence and uses the tail fit only when S has not settled and the fits agree. `cells_per_feature` loads as the nearest Copper mesh choice (4, 2, 1). An older `copper_loss` key is ignored. The KiCad file is never modified |
-| `pcb_simulator/importers/load.py` | Chooses the file. KiCad, ODB++ folder or archive, IPC-2581. Native Altium `.PcbDoc` and Xpedition `.pcb` raise `NATIVE_MESSAGE` |
-| `pcb_simulator/importers/kicad.py` | KiCad parser. Coordinates stay KiCad-frame: +X right, +Y down. Footprint `fp_*` graphics on a copper layer import as trace polygons; netless graphics use the footprint reference in `source` |
-| `pcb_simulator/importers/odb.py` | ODB++ job folder. `load.py` extracts an archive before this runs |
-| `pcb_simulator/importers/ipc2581.py` | IPC-2581 XML |
-| `pcb_simulator/importers/common/` | Rules every importer shares, with KiCad's behavior as the reference. `stackup.py` `copper_layer` / `dielectric_layer` (a value in the file wins; a dielectric with thickness and no εr gets 4.5 and a warning) and `finish_stackup`, `copper.py` trace, zone, and pad-shape polygons, `orient.py` the ODB++ / IPC-2581 Y flip, plus nets, plating, detection, folder walk, units. A rule two importers both need goes here, not into one of them |
-| `pcb_simulator/board/board.py` | Polygons and stackup. `assign_stackup_z` advances z by dielectric thickness only. `defaults.py` is constants and messages only; `assumed.py` builds the fallback stackup. `kicad_rotate` is in `board/geom.py`. Importers and `model` both import this package, and neither imports the other |
-| `pcb_simulator/model/ports.py` | `port_at_click` for a placed port. `vertical_port_on_pad` for Port every pad. `port_between` for PDN boxes |
-| `pcb_simulator/model/mesh.py` | Lattice, z lines, vias, lumped-port snap. `MeshSettings.boundary` defaults to `pml`. `mur` uses `air_cells` outside the grade. `pml` uses `pml_cells` plus `air_cells` |
-| `pcb_simulator/model/crop.py` | Rectangle, margin, which nets stay. `signal_only` keeps a reference via, and its annular ring, only within 1.5 mm of non-reference copper. The reference pour stays. Netless footprint trace copper stays when any pad net on that footprint is kept |
-| `pcb_simulator/sim/prepare_worker.py` | Mesh build in the solver Python, before the FDTD run |
-| `pcb_simulator/sim/job/` | The JSON job, built in the solver Python by `prepare_worker`. `signal.py` S-parameter job, `pdn.py` PDN field job, `pdn_parts.py` VRM / loads / parts, `port_trim.py` `trim_to_gap`, `copper.py` foil thickness and conductivity (always on), `payload.py` the shared body, `files.py` `job.json` |
-| `pcb_simulator/sim/worker.py` | Entry point and the loop over ports. `excitation.py` is one port's run and `CalcPort`, then `calc/s_parameters.py` and `calc/waveforms.py`. `results_file.py` writes `results.npz`. `threads.py`, `operator_watch.py`, `events.py` (`PCB_SIM` lines) |
-| `pcb_simulator/sim/build/` | `job.json` to the openEMS model: `grid.py`, `copper.py` (one `AddConductingSheet` per foil thickness, vias as conductivity cylinders), `lumped.py` (PDN RLC and VRM short), `boundary.py` (`mur` is `SetBoundaryCond(["MUR"] * 6)`, anything else PML), `ports.py` |
-| `pcb_simulator/sim/stop/` | S-parameter stop. There is no Stop dropdown. Job key `stop` is `converged`; `energy` is kept for the PDN field job only. `converge.py` `ConvergeWatch` polls every 15 s after the pulse, compares S now against S at 20% of the post-pulse record earlier, scales that change by the envelope ratio `r/(1-r)`, and writes `ABORT` once every entry is within 1% of `max(|S|, 0.01)` (the driven port also within 1% on Z) on two polls in a row. `begin` / `finish` are what `sim/excitation.py` calls. `finish` does not log a miss; `report_unsettled` does, and only after the tail fit has also declined. The S job's `end_criteria` is `ENERGY_FLOOR` 1e-8. `damping.py` applies `e^(-sigma t)` to an excitation that did not converge, when its record still ends above 1% of peak; `S_tdr` in `results.npz` keeps the undamped column for the TDR. `crossing.py` is only `round_trip_s` (`route_mm` or the longest mesh span at `c/sqrt(max eps)`), used by the damping cap. `decay.py` `stopped_before_cap`. The TDR ohms scale comes from `tdr_ohm_limits` on the first three quarters of the window |
-| `pcb_simulator/sim/dielectric/` | `material.py`: Debye poles become `CSPropDebyeMaterial` only when `engine.py` finds `Debye Dispersive Material Extension` in the openEMS binary. On Windows that string is in `openEMS.dll` beside `OPENEMS_INSTALL_PATH`. The `.pyd` does not contain it. Otherwise the layer stays at the stackup εr and kappa 0 |
-| `pcb_simulator/sim/dielectric/djordjevic.py` | Djordjevic–Sarkar fit. The stackup tanδ is the 10 GHz point. Corners are 1 MHz and 200 GHz. Blank or 0 stays a constant εr. The worker decides whether the installed openEMS can timestep the poles |
-| `pcb_simulator/calc/` | One file per calculated result. Not a directory a run writes into. `s_parameters.py` is `S[i, k] = uf_ref[i] / uf_inc[k]`. `z_parameters.py` is scikit-rf `s2z`. Also `tdr.py`, `differential.py`, `waveforms.py`, `touchstone.py`, `csv_export.py`, `network.py`, `load.py` |
-| `pcb_simulator/extrapolate/` | Automatic tail fit on every S-parameter run. `tail_fit.py` is the matrix-pencil fit. `early_stop.py` is `TailWatch`, which writes `ABORT` once two windows agree, and `extend`, which writes `exc_k/tail/`. `run_hook.py` is the only extrapolate code `sim/excitation.py` calls: `begin` before `fdtd.Run`, `finish` before `CalcPort`. Convergence wins: a record that already settled is not extended, even if the fits agreed. A record whose fits never agree keeps its samples. The PDN field job does not start this. New logic for this feature stays in this folder |
-| `pcb_simulator/pdn/circuit.py` | DC IR drop and AC plane impedance on a sparse grid. Does not run openEMS |
-| `pcb_simulator/pdn/io.py` | `.sim/pdn/result.npz` and `meta.json`. `allow_pickle` stays off |
-| `pcb_simulator/view/board_view.py` | Canvas. `model_to_scene` is identity |
-| `pcb_simulator/view/results/` | Plots, one file per page: `view.py` the `ResultsView` shell and tabs, `s_page.py`, `smith_page.py`, `z_page.py`, `tdr_page.py`, `waveform_page.py`, `pdn_page.py`, plus `chart.py`, `navigation.py`, `hover.py`, `curves.py` (Sij list, Display Z0, εeff). Display Z0 and εeff redraw saved data. `skrf.plotting.smith` draws on the axes it is given and returns None. `decayed` false sets `decay_notice`. The window appends that text to the solver log. The results banner stays for PDN notes |
-| `pcb_simulator/view/shelf/` | The one tab row: File, Place, Components, View, Board, Run, Settings. The menu bar stays hidden. One file per tab (`file_tab.py`, `place_tab.py`, `components.py`, `view_tab.py`, `board_tab.py`, `run_tab.py`, `settings_tab.py`), the `s_dialog.py` and `pdn_dialog.py` windows, `ribbon.py` the tab widget, `assemble.py` |
+| `engine/` | Submodule of the simulator engine (`pcb_simulator`). Import, mesh, job, openEMS, calc, PDN, `.pcbsim.json` |
+| `pcb_simulator_ui/app.py` | `MainWindow`: `__init__`, `_build_panels`, and the list of mixins from `window/` |
+| `pcb_simulator_ui/window/` | One mixin per window feature; `window/__init__.py` lists them. `run_settings.py` owns every Run-tab number and dropdown (build, fill from project, pull into project). Also `region.py` crop and nets, `ports.py`, `pairs.py`, `stackup.py`, `pdn_fields.py` / `pdn_clicks.py` / `pdn_run.py`, `s_run.py` the prep process, `solver_run.py` the openEMS process, `project_open.py` / `project_save.py` / `unsaved.py`, `solver_log.py`, `panes.py`. `project_paths.py` has `project_file_for` and `promote_run` |
+| `pcb_simulator_ui/board_filter.py` | Qt file-dialog filter for boards the engine can load |
+| `pcb_simulator_ui/view/board_view.py` | Canvas. `model_to_scene` is identity |
+| `pcb_simulator_ui/view/results/` | Plots, one file per page: `view.py` the `ResultsView` shell and tabs, `s_page.py`, `smith_page.py`, `z_page.py`, `tdr_page.py`, `waveform_page.py`, `pdn_page.py`, plus `chart.py`, `navigation.py`, `hover.py`, `curves.py` (Sij list, Display Z0, εeff). Display Z0 and εeff redraw saved data. `skrf.plotting.smith` draws on the axes it is given and returns None. `decayed` false sets `decay_notice`. The window appends that text to the solver log. The results banner stays for PDN notes |
+| `pcb_simulator_ui/view/shelf/` | The one tab row: File, Place, Components, View, Board, Run, Settings. The menu bar stays hidden. One file per tab (`file_tab.py`, `place_tab.py`, `components.py`, `view_tab.py`, `board_tab.py`, `run_tab.py`, `settings_tab.py`), the `s_dialog.py` and `pdn_dialog.py` windows, `ribbon.py` the tab widget, `assemble.py` |
 
 ### Where a Run setting goes
 
 1. Widget: `window/run_settings.py`, created in `_build_run_settings`, copied in `_fill_run_settings` and `_pull_run_settings`.
 2. Layout and its `?` text: `view/shelf/run_tab.py` (shared settings) or `view/shelf/s_dialog.py` / `pdn_dialog.py`.
-3. Saved: a `Project` field, `project_document`, and `load_project` in `project.py`.
-4. Sent: the request in `window/s_run.py`, then `sim/prepare_worker.py`, then `sim/job/signal.py` / `payload.py`.
+3. Saved: a `Project` field, `project_document`, and `load_project` in the engine `project.py`.
+4. Sent: the JSON request in `window/s_run.py`, then `sim/prepare_worker.py`, then `sim/job/signal.py` / `payload.py`.
 5. Used: the matching file in `sim/build/`, or `sim/stop/` when it changes when a run ends.
-| `pcb_simulator/view/flow_layout.py` | Wrapping rows on the shelf |
-| `pcb_simulator/view/info_tip.py` | One `?` beside each option, one small popup |
+| `pcb_simulator_ui/view/flow_layout.py` | Wrapping rows on the shelf |
+| `pcb_simulator_ui/view/info_tip.py` | One `?` beside each option, one small popup |
 
-Launch is `pcb_simulator/__main__.py`. A path argument opens a board or a `.pcbsim.json`.
+Launch is `pcb_simulator_ui/__main__.py`. A path argument opens a board or a `.pcbsim.json`.
 
 ## Where a user's files live
 

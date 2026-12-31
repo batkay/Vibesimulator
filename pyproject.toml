@@ -13,13 +13,14 @@ dependencies = [
 ]
 
 [project.scripts]
-pcb-simulator = "pcb_simulator.__main__:main"
+pcb-simulator = "pcb_simulator_ui.__main__:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = [".", "engine"]
 markers = [
     "slow: runs openEMS (skipped unless a solver Python is configured)",
 ]
 
 [tool.setuptools.packages.find]
-include = ["pcb_simulator*"]
+include = ["pcb_simulator_ui*"]

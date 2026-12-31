@@ -25,11 +25,11 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
-from pcb_simulator.app import MainWindow
-from pcb_simulator.view.widgets import FitLabel
-from pcb_simulator.window.solver_process import solver_exit_message
+from pcb_simulator_ui.app import MainWindow
+from pcb_simulator_ui.view.widgets import FitLabel
+from pcb_simulator_ui.window.solver_process import solver_exit_message
 from pcb_simulator.calc.load import load_results
-from pcb_simulator.view.board_view import _decimate
+from pcb_simulator_ui.view.board_view import _decimate
 from pcb_simulator.calc.tdr import tdr_impedance, tdr_view_window
 
 
@@ -113,7 +113,7 @@ def test_close_with_unsaved_changes_can_cancel(tmp_path, qapp, monkeypatch):
 
 
 def _copy_coupon(tmp_path: Path) -> Path:
-    source = Path(__file__).resolve().parents[1] / "examples" / "microstrip_50ohm.kicad_pcb"
+    source = Path(__file__).resolve().parents[1] / "engine" / "examples" / "microstrip_50ohm.kicad_pcb"
     dest = tmp_path / "microstrip_50ohm.kicad_pcb"
     shutil.copy(source, dest)
     return dest
@@ -663,8 +663,8 @@ def test_copper_mesh_dropdown_sets_the_pitch(qapp):
 
 
 def test_shelf_pages_share_one_height_and_push_the_board_down(qapp):
-    from pcb_simulator.view.flow_layout import FlowHost
-    from pcb_simulator.view.info_tip import NoteWithInfo
+    from pcb_simulator_ui.view.flow_layout import FlowHost
+    from pcb_simulator_ui.view.info_tip import NoteWithInfo
 
     window = MainWindow()
     window.resize(1000, 800)
@@ -692,7 +692,7 @@ def test_shelf_pages_share_one_height_and_push_the_board_down(qapp):
         assert len(set(panel_heights)) == 1
         assert panel_heights[0] > 80
     from PySide6.QtWidgets import QWidget
-    from pcb_simulator.view.shelf import _show_dialog
+    from pcb_simulator_ui.view.shelf import _show_dialog
 
     for dialog in (window._s_dialog, window._pdn_dialog):
         _show_dialog(dialog)
@@ -870,7 +870,7 @@ def test_escape_stops_a_placement_then_returns_to_pan(qapp):
 
 
 def test_each_option_has_its_own_info_popup(qapp):
-    from pcb_simulator.view.info_tip import _popup
+    from pcb_simulator_ui.view.info_tip import _popup
 
     window = MainWindow()
     window.show()
@@ -1724,7 +1724,7 @@ def test_update_board_replaces_the_copy_and_keeps_ports(qapp, tmp_path: Path, mo
 
 
 def test_opening_a_legacy_project_loads_results_beside_the_board(qapp, tmp_path: Path):
-    from pcb_simulator.window.project_paths import project_file_for
+    from pcb_simulator_ui.window.project_paths import project_file_for
     from pcb_simulator.project import Project, save_project
 
     board = _copy_coupon(tmp_path)

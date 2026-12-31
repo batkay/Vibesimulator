@@ -1,17 +1,20 @@
-"""No module in the package imports itself through another, counting imports inside functions."""
+"""UI modules may import the engine. The engine must not import the UI."""
 
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "pcb_simulator"
+ROOT = Path(__file__).resolve().parents[1]
+UI = ROOT / "pcb_simulator_ui"
 
 
 def _modules() -> dict[str, tuple[Path, bool]]:
     modules = {}
-    for path in ROOT.rglob("*.py"):
-        parts = path.with_suffix("").relative_to(ROOT.parent).parts
+    for path in UI.rglob("*.py"):
+        parts = path.with_suffix("").relative_to(ROOT).parts
         is_package = parts[-1] == "__init__"
         modules[".".join(parts[:-1] if is_package else parts)] = (path, is_package)
     return modules
@@ -80,5 +83,14 @@ def _cycles(graph: dict[str, set[str]]) -> list[list[str]]:
     return found
 
 
-def test_package_has_no_import_cycles():
+def test_ui_package_has_no_import_cycles():
     assert _cycles(_graph()) == []
+
+
+def test_engine_does_not_import_the_ui():
+    engine = ROOT / "engine"
+    script = (
+        "import pcb_simulator, pcb_simulator.sim.worker, pcb_simulator.sim.prepare_worker, sys; "
+        "assert not any(name.startswith('PySide6') or name.startswith('pcb_simulator_ui') for name in sys.modules)"
+    )
+    subprocess.check_call([sys.executable, "-c", script], cwd=engine)
